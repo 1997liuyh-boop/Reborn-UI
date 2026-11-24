@@ -50,14 +50,13 @@ export default defineAppConfig({
       },
     },
     /**
-     * 左侧菜单：单层顶栏吸顶；
-     * 2xl+ 细右分隔线，对齐 Arco 侧栏「1px #e5e6eb」式 hairline。
-     * min-h 与 max-h 取同一个值，侧栏始终占满顶栏以下一屏：高度若由内容撑，
-     * 菜单折叠成两枚图标或分区页面很少时侧栏会缩短，右侧分隔线跟着变短，折叠时能看到它跳一下。
+     * 左侧菜单：lg 起顶栏是夹在侧栏右侧的悬浮胶囊，侧栏从视口顶端吸起、占满一整屏，
+     * 与正文之间不画分隔线（docs.vue 把所在栅格单元上提一个顶栏高度）。
+     * min-h 与 max-h 取同一个值：高度若由内容撑，菜单折叠成两枚图标时侧栏会缩短。
      */
     pageAside: {
       slots: {
-        root: "lg:top-(--ui-header-height) lg:min-h-[calc(100vh-var(--ui-header-height))] lg:max-h-[calc(100vh-var(--ui-header-height))] 2xl:border-r 2xl:border-default/50 2xl:pr-5",
+        root: "lg:top-0 lg:min-h-screen lg:max-h-screen 2xl:pr-5",
       },
     },
   },

@@ -171,24 +171,13 @@ const visibleGroups = computed(() =>
 
 /** 抽屉是否打开 */
 const drawerOpen = shallowRef(false);
-/**
- * 抽屉的挂载点：文档页右栏目录（DocsToc）里留的宿主节点，抽屉落在它里面，宽度与位置就和目录栏一致。
- * 找不到宿主（窄屏目录收成折叠条、或演练场不在文档页里）时为 undefined，抽屉退回贴视口右缘。
- */
-const drawerHost = shallowRef<HTMLElement>();
-/** 没有宿主时的抽屉宽度 */
-const FALLBACK_DRAWER_WIDTH = 320;
-/** 抽屉是否正占着右栏目录的位置；app.vue 据此把右下角的回顶按钮让到抽屉左边 */
+/** 抽屉挂到 body、贴视口右缘，宽度固定 */
+const DRAWER_WIDTH = 320;
+/** 抽屉是否打开着；app.vue 据此把右下角的回顶按钮让到抽屉左边 */
 const drawerDocked = usePlaygroundDrawerDocked();
 watch(drawerOpen, (open) => {
-    drawerDocked.value = open && !!drawerHost.value;
+    drawerDocked.value = open;
 });
-
-function resolveDrawerHost() {
-    const host = document.querySelector<HTMLElement>("[data-playground-drawer-host]");
-    // 宿主在窄屏是 display: none，量不到盒子就当它不存在
-    drawerHost.value = host?.getClientRects().length ? host : undefined;
-}
 
 function closeDrawer() {
     drawerOpen.value = false;
@@ -201,7 +190,6 @@ function toggleDrawer() {
     }
     // 一页有多个演练场时，先关掉别处开着的抽屉
     claimDrawer(closeDrawer);
-    resolveDrawerHost();
     drawerOpen.value = true;
 }
 
@@ -216,6 +204,21 @@ function paramTip(key: string) {
     const text = value === undefined ? "undefined" : typeof value === "string" ? `"${value}"` : JSON.stringify(value);
     return `${key}: ${text}`;
 }
+
+/** 点标签复制当前值：字符串原样，其余转 JSON；刚复制的那一项在标签旁显示「已复制」 */
+const { copy } = useClipboard({ legacy: true });
+const copiedKey = shallowRef<string>();
+let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+async function copyValue(key: string) {
+    const value = model.value[key];
+    await copy(typeof value === "string" ? value : String(JSON.stringify(value)));
+    copiedKey.value = key;
+    clearTimeout(copiedTimer);
+    copiedTimer = setTimeout(() => (copiedKey.value = undefined), 1500);
+}
+
+onBeforeUnmount(() => clearTimeout(copiedTimer));
 
 /** camelCase 的状态 key 转为模板里的 kebab-case 属性名（如 showPassword → show-password） */
 function toKebabCase(key: string) {
@@ -331,7 +334,7 @@ const ui = computed(() => tv(config)({ surface: props.surface }));
     -->
     <RebornDrawer
       v-model="drawerOpen" :modal="false" modal-penetrable :lock-scroll="false"
-      :append-to="drawerHost" :size="drawerHost ? '100%' : FALLBACK_DRAWER_WIDTH"
+      append-to-body :size="DRAWER_WIDTH"
       with-header title="参数修改" :aria-label="`${title}参数`"
       :ui="{ root: ui.drawerRoot(), header: ui.drawerHeader(), title: ui.drawerTitle(), body: ui.drawerBody(), footer: ui.drawerFooter() }"
     >
@@ -354,7 +357,13 @@ const ui = computed(() => tv(config)({ surface: props.surface }));
             :ui="{ label: ui.formItemLabel(), content: ui.formItemContent() }"
           >
             <template #label>
-              <span :class="ui.fieldLabelText()">{{ item.label }}</span>
+              <button
+                type="button" :class="ui.fieldLabelText()" :title="`点击复制当前值：${paramTip(item.key)}`"
+                @click="copyValue(item.key)"
+              >
+                {{ item.label }}
+              </button>
+              <span v-if="copiedKey === item.key" :class="ui.fieldCopied()" role="status">已复制</span>
               <!-- 问号提示：参数名 + 当前值 -->
               <RebornTooltip :content="paramTip(item.key)" placement="top" :z-index="2100">
                 <button type="button" :class="ui.fieldHelp()" :aria-label="`查看「${item.label}」的参数名与当前值`">

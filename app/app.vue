@@ -92,12 +92,12 @@ provide("navigation", sharedNavigation);
 const { isPanelVisible } = useUniDemoPanel();
 
 /**
- * 回顶按钮的右侧让位：UniApp 预览面板占右缘 420px；演练场参数抽屉占着右栏目录时再让出 244px
- * （抽屉 228px + 16px 间距），按钮不压在抽屉的表单上。
+ * 回顶按钮的右侧让位：UniApp 预览面板占右缘 420px；演练场参数抽屉打开时贴视口右缘占 320px，
+ * 让出 336px（抽屉 + 16px 间距），按钮不压在抽屉的表单上。2xl 预览面板更宽，仍按 420px 让。
  */
 const drawerDocked = usePlaygroundDrawerDocked();
 const backTopOffset = computed(() => {
-  if (drawerDocked.value) return isPanelVisible.value ? "lg:right-[244px] 2xl:right-[664px]" : "lg:right-[244px]";
+  if (drawerDocked.value) return isPanelVisible.value ? "lg:right-[336px] 2xl:right-[420px]" : "lg:right-[336px]";
   return isPanelVisible.value ? "2xl:right-[420px]" : undefined;
 });
 

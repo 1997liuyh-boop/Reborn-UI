@@ -44,6 +44,11 @@ const quickMenuOptions = computed(() => sectionItems.value.map((item) => ({ labe
 /** 快捷菜单显示当前所在分类；不在任何分类下（首页、演练场）时显示占位文字 */
 const currentSection = computed(() => sectionItems.value.find((item) => item.active)?.to ?? null);
 
+/** 快捷菜单触发器照搬搜索框（UContentSearchButton soft）的外观：6px 圆角、elevated 底、12px 中等字重 */
+const quickMenuTriggerUi = {
+  trigger: "rounded-md bg-elevated hover:bg-accented/75 data-[state=open]:bg-accented/75 px-2.5 text-sm font-medium",
+};
+
 function onQuickMenuChange(to: unknown) {
   if (typeof to === "string" && to && !route.path.startsWith(to)) navigateTo(to);
 }
@@ -68,7 +73,7 @@ const headerUi = computed(() => ({
   // app.config 给根节点的点阵纱网（背景图 + 模糊）在 lg 起挪到胶囊上，根节点本身全透明
   root: "lg:bg-none lg:border-b-0 lg:backdrop-blur-none lg:backdrop-saturate-100 lg:pointer-events-none lg:py-2",
   container: [
-    "lg:pointer-events-auto lg:h-12 lg:w-auto lg:max-w-none lg:rounded-full lg:border lg:border-default lg:px-3 lg:shadow-lg lg:shadow-black/5",
+    "lg:pointer-events-auto lg:h-12 lg:w-auto lg:max-w-none lg:rounded-full lg:border lg:border-default lg:p-2 lg:shadow-lg lg:shadow-black/5",
     "lg:bg-default/40 lg:bg-[radial-gradient(transparent_1px,var(--ui-bg)_1px)] lg:bg-size-[4px_4px] lg:backdrop-blur-[6px] lg:backdrop-saturate-50",
     "lg:ms-(--app-header-left,16px) lg:me-(--app-header-right,16px)",
     boundsSettled.value ? "" : "lg:transition-[margin] lg:duration-300",
@@ -93,30 +98,35 @@ const headerUi = computed(() => ({
       </div>
     </template>
 
-    <AppHeaderCenter />
+    <!-- 搜索框与快捷菜单等宽并排：同高 32px、同圆角、同底色 -->
+    <div class="flex w-full min-w-0 items-center gap-2">
+      <div class="min-w-0 flex-1 basis-0">
+        <AppHeaderCenter />
+      </div>
+      <RebornSelect
+        v-if="quickMenuOptions.length"
+        class="hidden min-w-0 flex-1 basis-0 lg:block"
+        size="md"
+        variant="filled"
+        color="neutral"
+        placeholder="快捷菜单"
+        :options="quickMenuOptions"
+        :model-value="currentSection"
+        :trigger-ui="quickMenuTriggerUi"
+        aria-label="快捷菜单"
+        @update:model-value="onQuickMenuChange"
+      />
+    </div>
 
     <template #title>
-      <!-- 纯色内联 SVG，跟随 text-default / 明暗主题 -->
-      <AppHeaderLogo />
+      <!-- 纯色内联 SVG，跟随 text-default / 明暗主题；胶囊里只留 [UI] 徽章 -->
+      <span class="lg:hidden"><AppHeaderLogo /></span>
+      <span class="hidden lg:contents"><AppHeaderLogo compact /></span>
     </template>
 
     <template #right>
       <!-- 桌面端：组件分区的 Web / UniApp 平台开关 -->
       <DocsPlatformSwitch v-if="showPlatformSwitch" class="hidden lg:flex" />
-
-      <!-- 桌面端：顶级分类收进快捷菜单 -->
-      <RebornSelect
-        v-if="quickMenuOptions.length"
-        class="hidden w-36 lg:block"
-        size="sm"
-        variant="filled"
-        placeholder="快捷菜单"
-        :options="quickMenuOptions"
-        :model-value="currentSection"
-        :trigger-ui="{ trigger: 'rounded-full' }"
-        aria-label="快捷菜单"
-        @update:model-value="onQuickMenuChange"
-      />
 
       <!-- 移动端：搜索与工具按钮留在顶栏；桌面端这组按钮收进左下角的悬浮菜单 -->
       <UContentSearchButton class="lg:hidden" />

@@ -5,20 +5,30 @@
  * - 纯色 currentColor，跟随文字色（亮/暗自动切换）
  * - 无渐变、无阴影、无 3D
  */
+interface Props {
+  /** 只保留 [UI] 徽章与网格模块，去掉 Reborn 字样（悬浮胶囊顶栏用） */
+  compact?: boolean
+}
+
+const props = defineProps<Props>()
+
 const appConfig = useAppConfig()
 const alt = computed(() => appConfig.header?.logo?.alt || appConfig.header?.title || 'Reborn UI')
 </script>
 
 <template>
   <span
-    class="inline-flex h-12 shrink-0 items-center text-default"
+    class="inline-flex shrink-0 items-center text-default"
+    :class="props.compact ? 'h-8' : 'h-12'"
     :aria-label="alt"
     role="img"
   >
+    <!-- compact 时视口从徽章左缘（x=76）裁起，两侧各留 2 个单位给描边 -->
     <svg
       xmlns="http://www.w3.org/2000/svg"
-      viewBox="0 0 168 32"
-      class="h-12 w-auto"
+      :viewBox="props.compact ? '76 0 66 32' : '0 0 168 32'"
+      class="w-auto"
+      :class="props.compact ? 'h-8' : 'h-12'"
       fill="none"
       aria-hidden="true"
     >
@@ -29,6 +39,7 @@ const alt = computed(() => appConfig.header?.logo?.alt || appConfig.header?.titl
         - 间距对齐 4px 网格
       -->
       <text
+        v-if="!props.compact"
         x="0"
         y="22"
         fill="currentColor"

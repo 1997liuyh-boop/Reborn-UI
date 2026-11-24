@@ -33,7 +33,7 @@ export default {
         extraPanel: "flex min-w-0 flex-col gap-5 py-5",
 
         /**
-         * 参数抽屉：落在右栏目录里时与目录同宽，只有两百来像素，内边距收到 16px；
+         * 参数抽屉：挂到 body、贴视口右缘，宽 320px，内边距收到 16px；
          * 去掉大投影换成左描边，贴着正文时不压住内容。
          */
         drawerRoot: "border-gray-3 border-l shadow-none",
@@ -50,8 +50,10 @@ export default {
         /** 标签在上、控件在下：标签不设 py / mb，与控件的间隔沿用表单项自带的 */
         formItemLabel: "text-muted min-w-0 items-start gap-1 text-sm leading-5 font-medium",
         formItemContent: "min-w-0 *:min-w-0",
-        /** 抽屉只有两百来像素宽，长标签换行而不是截断 */
-        fieldLabelText: "min-w-0 wrap-break-word",
+        /** 标签本身是按钮：虚线下划线提示可点，点击复制当前值；抽屉窄，长标签换行而不是截断 */
+        fieldLabelText: "min-w-0 cursor-copy text-left wrap-break-word underline decoration-dashed decoration-1 underline-offset-4 decoration-gray-5 hover:text-highlighted hover:decoration-current focus-visible:text-primary focus-visible:outline-none",
+        /** 复制成功的回执，1.5s 后消失 */
+        fieldCopied: "text-primary shrink-0 text-xs leading-5",
         /** 问号按钮：悬停或聚焦时显示「参数名: 当前值」 */
         fieldHelp: "text-dimmed hover:text-highlighted focus-visible:text-primary flex h-5 shrink-0 cursor-help items-center rounded-full focus-visible:outline-none",
         fieldValue: "text-default bg-elevated ml-auto shrink-0 rounded-sm px-1.5 font-mono text-sm leading-5 tabular-nums",

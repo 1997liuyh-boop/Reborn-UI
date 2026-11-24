@@ -1,10 +1,10 @@
 <script setup lang="ts">
 /**
- * AppToolsFab —— 桌面端左下角的工具悬浮菜单（AI 助手 / 主题色 / 明暗模式 / GitHub）
+ * AppToolsFab —— 桌面端左下角的工具悬浮菜单（Ask AI / 主题色 / 明暗模式 / GitHub）
  *
- * 毛玻璃底 + 像素阶梯圆角：clip-path 切出阶梯角，内描边随之断在角上，读起来像像素画；
- * 投影不能用 filter: drop-shadow —— 祖先带 filter 会成为背景滤镜的根，毛玻璃就只能模糊到它自己。
- * 所以投影是叠在按钮下面、错开 3px 的同形色块。
+ * 向右展开、可拖拽（松手吸附左右边缘，靠右时组件自动改为向左展开）。
+ * 像素风：clip-path 切出阶梯角，内描边随之断在角上；投影是错开 3px 的同形色块，
+ * 不用 filter: drop-shadow——祖先带 filter 会成为背景滤镜的根，毛玻璃就只能模糊到它自己。
  */
 import RebornFab from "~/components/reborn/ui/reborn-fab/RebornFab.vue";
 
@@ -51,6 +51,9 @@ onBeforeUnmount(() => {
   document.removeEventListener("pointerdown", onDocumentPointerDown, true);
   document.removeEventListener("keydown", onKeydown);
 });
+
+/** 拖拽与吸边后仍与视口四边保持 80px，和初始位置同一口径 */
+const GAP = { top: 80, right: 80, bottom: 80, left: 80 };
 </script>
 
 <template>
@@ -60,9 +63,11 @@ onBeforeUnmount(() => {
     position="left-bottom"
     :left="80"
     :bottom="80"
-    direction="top"
+    direction="right"
+    draggable
+    :gap="GAP"
     :z-index="60"
-    :ui="{ root: 'max-lg:hidden', actions: 'gap-2.5' }"
+    :ui="{ root: 'max-lg:hidden', actions: 'app-tools-fab-panel gap-1.5 p-1.5' }"
   >
     <template #trigger="{ isActive }">
       <span class="pixel-btn-wrap">
@@ -72,8 +77,8 @@ onBeforeUnmount(() => {
           role="button"
           tabindex="0"
           :aria-expanded="isActive"
-          aria-label="站点工具"
-          title="站点工具"
+          aria-label="站点工具（可拖动）"
+          title="站点工具（可拖动）"
           @keydown.enter.prevent="open = !open"
           @keydown.space.prevent="open = !open"
         >
@@ -82,18 +87,16 @@ onBeforeUnmount(() => {
       </span>
     </template>
 
-    <!-- 操作项：自下而上排列，第一项紧挨触发按钮 -->
+    <!-- 操作项：自左向右排列，第一项紧挨触发按钮 -->
     <span v-if="isAssistantEnabled" class="pixel-btn-wrap">
-      <span class="pixel-shadow" />
-      <button type="button" class="pixel-glass size-10" aria-label="AI 助手" @click="onAssistant">
+      <button type="button" class="pixel-glass size-10" aria-label="Ask AI" @click="onAssistant">
         <Icon name="lucide:sparkles" class="size-4.5" />
       </button>
-      <span class="pixel-label">AI 助手</span>
+      <span class="pixel-label">Ask AI</span>
     </span>
 
     <span class="pixel-btn-wrap">
-      <span class="pixel-shadow" />
-      <AppThemePicker placement="right-end">
+      <AppThemePicker placement="top">
         <template #trigger="{ open: pickerOpen }">
           <button type="button" class="pixel-glass size-10" :class="{ 'is-on': pickerOpen }" aria-label="切换主题颜色">
             <Icon name="lucide:palette" class="size-4.5" />
@@ -104,7 +107,6 @@ onBeforeUnmount(() => {
     </span>
 
     <span class="pixel-btn-wrap">
-      <span class="pixel-shadow" />
       <button
         type="button" class="pixel-glass size-10" :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
         @click="onToggleColorMode"
@@ -115,7 +117,6 @@ onBeforeUnmount(() => {
     </span>
 
     <span v-if="props.githubUrl" class="pixel-btn-wrap">
-      <span class="pixel-shadow" />
       <a
         :href="props.githubUrl" target="_blank" rel="noopener" class="pixel-glass size-10" aria-label="GitHub"
         @click="open = false"
@@ -128,18 +129,6 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
-/* 像素阶梯角：每个角切两级台阶，台阶边长 --px */
-.pixel-glass,
-.pixel-shadow {
-  --px: 3px;
-  clip-path: polygon(
-    0 calc(var(--px) * 2), var(--px) calc(var(--px) * 2), var(--px) var(--px), calc(var(--px) * 2) var(--px), calc(var(--px) * 2) 0,
-    calc(100% - var(--px) * 2) 0, calc(100% - var(--px) * 2) var(--px), calc(100% - var(--px)) var(--px), calc(100% - var(--px)) calc(var(--px) * 2), 100% calc(var(--px) * 2),
-    100% calc(100% - var(--px) * 2), calc(100% - var(--px)) calc(100% - var(--px) * 2), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px) * 2) calc(100% - var(--px)), calc(100% - var(--px) * 2) 100%,
-    calc(var(--px) * 2) 100%, calc(var(--px) * 2) calc(100% - var(--px)), var(--px) calc(100% - var(--px)), var(--px) calc(100% - var(--px) * 2), 0 calc(100% - var(--px) * 2)
-  );
-}
-
 .pixel-btn-wrap {
   position: relative;
   display: flex;
@@ -161,19 +150,20 @@ onBeforeUnmount(() => {
   place-items: center;
   cursor: pointer;
   color: var(--ui-text-highlighted);
-  background: color-mix(in oklab, var(--ui-bg) 55%, transparent);
+  /* bg-gray-2/80：底下的页面内容只透出模糊的色块，读不出字 */
+  background: color-mix(in oklab, var(--color-gray-2) 80%, transparent);
   backdrop-filter: blur(14px) saturate(1.6);
   /* 外圈像素描边 + 左上高光，台阶角处自然断开 */
   box-shadow:
-    inset 0 0 0 2px color-mix(in oklab, var(--ui-text-highlighted) 30%, transparent),
-    inset 3px 3px 0 0 color-mix(in oklab, white 22%, transparent);
+    inset 0 0 0 2px color-mix(in oklab, var(--ui-text-highlighted) 22%, transparent),
+    inset 3px 3px 0 0 color-mix(in oklab, white 14%, transparent);
   transition: background-color 150ms, color 150ms, translate 120ms steps(2);
 }
 
 .pixel-glass:hover,
 .pixel-glass.is-on {
   color: var(--color-primary);
-  background: color-mix(in oklab, var(--color-primary) 16%, color-mix(in oklab, var(--ui-bg) 55%, transparent));
+  background: color-mix(in oklab, var(--color-primary) 16%, color-mix(in oklab, var(--color-gray-2) 80%, transparent));
 }
 
 /* 按下时向投影方向沉 2 个像素，像素风的按键反馈 */
@@ -186,27 +176,60 @@ onBeforeUnmount(() => {
   outline-offset: 3px;
 }
 
-/* 悬停时右侧弹出的等宽小标签 */
+/* 悬停时在按钮上方弹出的等宽小标签：横排展开时放右侧会压住下一个按钮 */
 .pixel-label {
   position: absolute;
-  left: calc(100% + 10px);
+  bottom: calc(100% + 12px);
+  left: 50%;
   padding: 2px 6px;
   font-family: var(--font-mono, ui-monospace, monospace);
   font-size: 12px;
   line-height: 18px;
   white-space: nowrap;
   color: var(--ui-text-highlighted);
-  background: color-mix(in oklab, var(--ui-bg) 70%, transparent);
-  backdrop-filter: blur(10px);
+  background: color-mix(in oklab, var(--color-gray-2) 92%, transparent);
   box-shadow: inset 0 0 0 1px color-mix(in oklab, var(--ui-text-highlighted) 25%, transparent);
   opacity: 0;
-  translate: -4px 0;
+  translate: -50% 4px;
   pointer-events: none;
   transition: opacity 120ms, translate 120ms steps(2);
 }
 
 .pixel-btn-wrap:hover > .pixel-label {
   opacity: 1;
-  translate: 0 0;
+  translate: -50% 0;
+}
+</style>
+
+<style>
+/*
+ * 像素阶梯角：每个角切两级台阶，台阶边长 --px。
+ * 动作面板（app-tools-fab-panel）由 RebornFab 渲染、不带本组件的 scoped 标记，所以这一段不加 scoped。
+ */
+[data-app-tools-fab] .pixel-glass,
+[data-app-tools-fab] .pixel-shadow,
+.app-tools-fab-panel::before {
+  --px: 3px;
+  clip-path: polygon(
+    0 calc(var(--px) * 2), var(--px) calc(var(--px) * 2), var(--px) var(--px), calc(var(--px) * 2) var(--px), calc(var(--px) * 2) 0,
+    calc(100% - var(--px) * 2) 0, calc(100% - var(--px) * 2) var(--px), calc(100% - var(--px)) var(--px), calc(100% - var(--px)) calc(var(--px) * 2), 100% calc(var(--px) * 2),
+    100% calc(100% - var(--px) * 2), calc(100% - var(--px)) calc(100% - var(--px) * 2), calc(100% - var(--px)) calc(100% - var(--px)), calc(100% - var(--px) * 2) calc(100% - var(--px)), calc(100% - var(--px) * 2) 100%,
+    calc(var(--px) * 2) 100%, calc(var(--px) * 2) calc(100% - var(--px)), var(--px) calc(100% - var(--px)), var(--px) calc(100% - var(--px) * 2), 0 calc(100% - var(--px) * 2)
+  );
+}
+
+/*
+ * 展开后的底板：bg-gray-2/80 + 模糊，盖住按钮之间与身后的页面内容。
+ * 画在伪元素上：clip-path 写在面板本身会把探出面板的悬停标签一起裁掉。
+ * 面板自带 transform，自成层叠上下文，z-index: -1 只会落到按钮后面、不会沉到页面底下。
+ */
+.app-tools-fab-panel::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background: color-mix(in oklab, var(--color-gray-2) 80%, transparent);
+  backdrop-filter: blur(16px) saturate(1.4);
+  box-shadow: inset 0 0 0 2px color-mix(in oklab, var(--ui-text-highlighted) 18%, transparent);
 }
 </style>
