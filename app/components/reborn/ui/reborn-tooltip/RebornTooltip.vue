@@ -365,10 +365,10 @@ const updatePosition = (el?: Element) => {
   return usedSide;
 };
 
-const clearEntrance = () => {
+function clearEntrance() {
   restoreEntrance?.();
   restoreEntrance = undefined;
-};
+}
 
 const onEnter = (el: Element) => {
   // 销毁模式下，挂载和 v-show 可能为同一节点各触发一次入场。
@@ -448,7 +448,7 @@ const setOpen = (value: boolean) => {
 };
 
 // 所在弹窗或抽屉关闭时一并收起，并取消尚未到点的显隐定时器
-useFloatingHost({ open: () => isVisible.value, onHidden: () => { clearTimers(); setOpen(false); } });
+useFloatingHost({ open: () => isVisible.value, onHidden: () => setOpen(false), onHostHidden: clearTimers });
 
 /** 经延时打开；delay<=0 时立即生效 */
 const requestOpen = (delay: number) => {

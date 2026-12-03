@@ -3,6 +3,7 @@ import type { ButtonProps } from "../reborn-button/RebornButton.vue";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { runMotion, stopMotion } from "@/lib/motion";
 import { provideFloatingHost } from "~/composables/useFloatingHost";
+import { useGlobalScrollLock } from "~/composables/useGlobalScrollLock";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornButton from "../reborn-button/RebornButton.vue";
@@ -237,7 +238,6 @@ let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let bodyLockTimer: ReturnType<typeof setTimeout> | null = null;
 let openFrame = 0;
 let openRevision = 0;
-const initialPaddingState = { right: "", overflow: "" };
 
 const mergedOpen = computed(() => Boolean(model.value));
 
@@ -763,62 +763,11 @@ watch(
   { immediate: true },
 );
 
-/** 本实例是否持有滚动锁计数（防止未加锁实例误减别的对话框的计数） */
-let hasScrollLock = false;
-
-/** 获取一份滚动锁：首个持有者写入样式，其余仅累加计数 */
-function acquireScrollLock() {
-  if (typeof document === "undefined" || hasScrollLock) {
-    return;
-  }
-
-  const body = document.body;
-  const html = document.documentElement;
-
-  if (!body.hasAttribute("data-scroll-locked")) {
-    const scrollbarWidth = window.innerWidth - html.clientWidth;
-    initialPaddingState.right = body.style.paddingRight;
-    initialPaddingState.overflow = body.style.overflow;
-    // 不锁定 html.style.overflow，避免破坏 Nuxt 中 position: sticky 的侧边栏布局
-
-    if (scrollbarWidth > 0) {
-      const computedPadding = window.getComputedStyle(body).paddingRight;
-      const currentPadding = Number.parseFloat(computedPadding) || 0;
-      body.style.paddingRight = `${currentPadding + scrollbarWidth}px`;
-      body.style.setProperty("--reborn-scrollbar-width", `${scrollbarWidth}px`);
-    }
-    body.style.overflow = "hidden";
-    body.setAttribute("data-scroll-locked", "1");
-  } else {
-    const lockCount = Number.parseInt(body.getAttribute("data-scroll-locked") || "1", 10);
-    body.setAttribute("data-scroll-locked", `${lockCount + 1}`);
-  }
-
-  hasScrollLock = true;
-}
-
-/** 归还本实例持有的滚动锁：计数归零时恢复样式 */
-function releaseScrollLock() {
-  if (typeof document === "undefined" || !hasScrollLock) {
-    return;
-  }
-
-  hasScrollLock = false;
-  const body = document.body;
-  if (!body.hasAttribute("data-scroll-locked")) {
-    return;
-  }
-
-  const lockCount = Number.parseInt(body.getAttribute("data-scroll-locked") || "1", 10) - 1;
-  if (lockCount <= 0) {
-    body.style.paddingRight = initialPaddingState.right;
-    body.style.overflow = initialPaddingState.overflow;
-    body.style.removeProperty("--reborn-scrollbar-width");
-    body.removeAttribute("data-scroll-locked");
-  } else {
-    body.setAttribute("data-scroll-locked", `${lockCount}`);
-  }
-}
+/**
+ * 页面滚动锁：与 Drawer、Overlay、加载遮罩共用同一个计数，谁先关都不会把别人的锁解开。
+ * 它锁的是页面实际的滚动元素、用浏览器原生的滚动条占位，不给 body 加 overflow 与右内边距
+ */
+const scrollLock = useGlobalScrollLock();
 
 watch(
   () => active.value && props.lockScroll,
@@ -833,18 +782,18 @@ watch(
     }
 
     if (locked) {
-      acquireScrollLock();
+      scrollLock.acquire();
       return;
     }
 
-    if (!hasScrollLock) {
+    if (!scrollLock.isHolding()) {
       return;
     }
 
     // 延迟释放：让相邻弹窗切换时不至于闪动滚动条
     bodyLockTimer = setTimeout(() => {
       bodyLockTimer = null;
-      releaseScrollLock();
+      scrollLock.release();
     }, 200);
   },
   { immediate: true },
@@ -882,7 +831,7 @@ onBeforeUnmount(() => {
   if (typeof document !== "undefined") {
     document.removeEventListener("keydown", onKeydown);
     // 无论锁在持有中还是等待延迟释放，卸载时都立即归还，避免计数泄漏
-    releaseScrollLock();
+    scrollLock.release();
   }
 });
 

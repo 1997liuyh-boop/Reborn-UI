@@ -44,3 +44,53 @@ it('点击时机、滚动意图与关闭后的监听清理保持独立', async (
   app.unmount();
   element.remove();
 });
+
+it('open / elements / anchor 直接传 ref 也可以', async () => {
+  const open = shallowRef(true);
+  const reasons: string[] = [];
+  const element = document.createElement('div');
+  document.body.append(element);
+  const elements = shallowRef<Element[]>([element]);
+  const app = createApp(defineComponent({
+    setup() {
+      useFloatingDismiss({ open, elements, anchor: shallowRef(element),
+        closeOnClickOutside: true, closeOnScroll: false, onDismiss: reason => reasons.push(reason) });
+      return () => h('div');
+    },
+  }));
+  app.mount(element);
+  document.body.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+  element.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+  assert.deepEqual(reasons, ['click-outside'], '范围内的按下不算外部');
+  open.value = false;
+  await nextTick();
+  document.body.dispatchEvent(new dom.window.Event('pointerdown', { bubbles: true }));
+  assert.equal(reasons.length, 1, '收起后不再监听');
+  app.unmount();
+  element.remove();
+});
+
+it('宿主关闭时无条件调用 onHostHidden，浮层展开着才调用 onHidden', async () => {
+  const { provideFloatingHost, useFloatingHost } = await loadAppModule<typeof import('../../app/composables/useFloatingHost')>('app/composables/useFloatingHost.ts');
+  const hostVisible = shallowRef(true);
+  const calls: string[] = [];
+  const Child = defineComponent({
+    setup() {
+      // 浮层还没展开（延时未到）
+      useFloatingHost({ open: () => false, onHidden: () => calls.push('hidden'), onHostHidden: () => calls.push('host-hidden') });
+      return () => h('i');
+    },
+  });
+  const container = document.createElement('div');
+  const app = createApp(defineComponent({
+    setup() {
+      provideFloatingHost(() => hostVisible.value);
+      return () => h(Child);
+    },
+  }));
+  app.mount(container);
+  hostVisible.value = false;
+  await nextTick();
+  assert.deepEqual(calls, ['host-hidden']);
+  app.unmount();
+});

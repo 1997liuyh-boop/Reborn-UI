@@ -28,15 +28,15 @@ export type FloatingDismissReason = "click-outside" | "scroll" | "iframe";
 
 export interface FloatingDismissOptions {
   /** 当前是否展开；只在展开期间挂全局监听，页面上大量收起的浮层不占事件开销 */
-  open: () => boolean;
+  open: MaybeRefOrGetter<boolean>;
   /** 监听生命周期可覆盖离场动画；此 getter 只控制是否允许触发关闭。 */
-  dismissEnabled?: () => boolean;
+  dismissEnabled?: MaybeRefOrGetter<boolean>;
   /** 共用捕获阶段的滚动监听维护浮层位置，避免宿主重复登记。 */
   onViewportScroll?: (event: Event) => void;
   /** 本浮层自己的交互范围，通常是触发器外层与面板；在这些元素里按下、滚动都不算外部 */
-  elements: () => Array<Element | null | undefined>;
+  elements: MaybeRefOrGetter<Array<Element | null | undefined>>;
   /** 触发器锚点：只有带动它位移的滚动才关闭，无关容器的滚动（如轮播图自动播放）不关闭 */
-  anchor: () => Element | null | undefined;
+  anchor: MaybeRefOrGetter<Element | null | undefined>;
   /** 是否启用点击外部关闭 */
   closeOnClickOutside: MaybeRefOrGetter<boolean>;
   /** 外部点击的判定时机；mousedown 使用 pointerdown 同时覆盖触屏 */
@@ -50,13 +50,16 @@ export interface FloatingDismissOptions {
 }
 
 export function useFloatingDismiss(options: FloatingDismissOptions) {
+  /** 展开着、且允许触发关闭 */
+  const isActive = () => toValue(options.open) && toValue(options.dismissEnabled) !== false;
+
   /** 已登记的嵌套子浮层判定 */
   const nestedContains = new Set<(node: Node | null) => boolean>();
 
   /** 节点是否属于本浮层或任一层嵌套子浮层 */
   function contains(node: Node | null) {
     if (!node) return false;
-    for (const el of options.elements()) {
+    for (const el of toValue(options.elements)) {
       if (el?.contains(node)) return true;
     }
     for (const childContains of nestedContains) {
@@ -73,7 +76,7 @@ export function useFloatingDismiss(options: FloatingDismissOptions) {
 
   /** pointerdown 覆盖鼠标、触屏与触控笔，按下即判定，不必等抬起后模拟出的 mousedown */
   function onPointerDown(event: Event) {
-    if (!options.open() || options.dismissEnabled?.() === false || !toValue(options.closeOnClickOutside)) return;
+    if (!isActive() || !toValue(options.closeOnClickOutside)) return;
     if (!contains(event.target as Node)) options.onDismiss("click-outside", event);
   }
 
@@ -83,10 +86,10 @@ export function useFloatingDismiss(options: FloatingDismissOptions) {
    */
   function onScroll(event: Event) {
     options.onViewportScroll?.(event);
-    if (!options.open() || options.dismissEnabled?.() === false || !toValue(options.closeOnScroll)) return;
+    if (!isActive() || !toValue(options.closeOnScroll)) return;
     const target = event.target;
     if (target instanceof Node && contains(target)) return;
-    const anchor = options.anchor();
+    const anchor = toValue(options.anchor);
     // 页面级滚动的 target 是 document（不是 Element），一律视为会带动触发器
     const movesAnchor = !anchor || !(target instanceof Element) || target.contains(anchor);
     if (movesAnchor) options.onDismiss("scroll", event);
@@ -94,7 +97,7 @@ export function useFloatingDismiss(options: FloatingDismissOptions) {
 
   /** 滚轮和触摸可能先于 scroll 发生；只在浮层及嵌套浮层之外响应。 */
   function onScrollIntent(event: Event) {
-    if (!options.open() || options.dismissEnabled?.() === false || !toValue(options.closeOnScroll) || !toValue(options.closeOnScrollIntent)) return;
+    if (!isActive() || !toValue(options.closeOnScroll) || !toValue(options.closeOnScrollIntent)) return;
     if (!contains(event.target as Node)) options.onDismiss("scroll", event);
   }
 
@@ -110,12 +113,14 @@ export function useFloatingDismiss(options: FloatingDismissOptions) {
 
   /** 在 iframe 里点击不会派发到本文档，只能从窗口失焦、焦点落在 iframe 上间接得知 */
   function onWindowBlur(event: FocusEvent) {
-    if (!options.open() || options.dismissEnabled?.() === false || !toValue(options.closeOnClickOutside)) return;
+    if (!isActive() || !toValue(options.closeOnClickOutside)) return;
     // 失焦当下 activeElement 可能还没切到 iframe，等这一轮事件处理完再读
     clearBlurTimer();
     blurTimer = setTimeout(() => {
       blurTimer = undefined;
-      if (options.open() && options.dismissEnabled?.() !== false && document.activeElement instanceof HTMLIFrameElement)
+      const active = document.activeElement;
+      // 浮层自己内容里的 iframe（地图、视频、富文本）不算外部
+      if (isActive() && active instanceof HTMLIFrameElement && !contains(active))
         options.onDismiss("iframe", event);
     });
   }
@@ -146,7 +151,7 @@ export function useFloatingDismiss(options: FloatingDismissOptions) {
   }
 
   // 打开动作本身的 pointerdown 已经发生在挂监听之前，不会被当成外部点击立刻关掉
-  watch(options.open, value => (value ? bind() : unbind()), { immediate: true });
+  watch(() => toValue(options.open), value => (value ? bind() : unbind()), { immediate: true });
   watch(() => toValue(options.closeOn), () => {
     if (bound) { unbind(); bind(); }
   });

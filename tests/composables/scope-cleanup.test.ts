@@ -85,3 +85,24 @@ it('独立作用域停止会取消 iframe 主题的延迟补发', async () => {
     }
   }
 });
+
+it('列表容器重渲染不打断仍在入场的子项；离场与补位照常', async () => {
+  const { useMotionList } = await loadAppModule<typeof import('../../app/composables/useMotionList')>('app/composables/useMotionList.ts');
+  const motion = useMotionList({ duration: 10 });
+  const hooks = motion.directive as { beforeUpdate: (root: HTMLElement) => void; updated: (root: HTMLElement) => void };
+  const root = document.createElement('ul');
+  const item = document.createElement('li');
+  root.append(item);
+  document.body.append(root);
+
+  let entered = 0;
+  motion.enter(item, () => { entered++; });
+  // 模拟另一项加入引起的容器重渲染：这一项的布局位置没有变
+  hooks.beforeUpdate(root);
+  hooks.updated(root);
+  assert.equal(entered, 0, '入场动画没有被取消');
+
+  motion.cancel(item);
+  assert.equal(entered, 1);
+  root.remove();
+});

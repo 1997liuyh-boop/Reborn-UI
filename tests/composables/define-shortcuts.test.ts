@@ -79,3 +79,83 @@ it('焦点变化不触发整表重新解析，输入框聚焦时按当时的焦�
   assert.deepEqual(calls, ['k', 'escape', 'k'], '输入框聚焦时 k 被禁用、只在 name=search 的输入框里 escape 生效');
   assert.equal(warnings.filter(text => text.includes('-x')).length, 1, '焦点切换不会重新解析配置');
 });
+
+it('键名 space 匹配空格键，组合键里同样有效', () => {
+  const calls: string[] = [];
+  const stop = defineShortcuts({ space: () => calls.push('space'), ctrl_space: () => calls.push('ctrl+space') });
+  press(' ');
+  press(' ', { ctrlKey: true });
+  stop();
+  assert.deepEqual(calls, ['space', 'ctrl+space']);
+});
+
+it('layoutIndependent 下符号键与导航键也能匹配', () => {
+  const calls: string[] = [];
+  const stop = defineShortcuts({ 'ctrl_/': () => calls.push('slash'), 'home': () => calls.push('home') }, { layoutIndependent: true });
+  press('/', { code: 'Slash', ctrlKey: true });
+  press('Home', { code: 'Home' });
+  stop();
+  assert.deepEqual(calls, ['slash', 'home']);
+});
+
+it('在作用域之外调用时，返回的清理函数把焦点追踪的监听也一并摘掉', () => {
+  const live = new Map<string, number>();
+  const add = window.addEventListener.bind(window);
+  const remove = window.removeEventListener.bind(window);
+  window.addEventListener = ((type: string, ...rest: unknown[]) => {
+    live.set(type, (live.get(type) ?? 0) + 1);
+    return (add as (...args: unknown[]) => void)(type, ...rest);
+  }) as typeof window.addEventListener;
+  window.removeEventListener = ((type: string, ...rest: unknown[]) => {
+    live.set(type, (live.get(type) ?? 0) - 1);
+    return (remove as (...args: unknown[]) => void)(type, ...rest);
+  }) as typeof window.removeEventListener;
+
+  const stop = defineShortcuts({ a: () => {} });
+  assert.ok((live.get('keydown') ?? 0) > 0);
+  stop();
+  window.addEventListener = add;
+  window.removeEventListener = remove;
+  assert.deepEqual([...live.values()].filter(count => count !== 0), [], '注册的监听全部成对移除');
+});
+
+it('按着 Ctrl 的按键不进链式序列，也打断按了一半的序列；Shift 照常放行', () => {
+  const calls: string[] = [];
+  const stop = defineShortcuts({ 'g-h': () => calls.push('g-h') });
+  press('g', { ctrlKey: true });
+  press('h', { ctrlKey: true });
+  assert.deepEqual(calls, [], '按住 Ctrl 依次按 g、h 不应命中');
+  press('g');
+  press('Control', { ctrlKey: true });
+  press('h');
+  assert.deepEqual(calls, [], '中途按了修饰键，序列作废');
+  press('G', { shiftKey: true });
+  press('H', { shiftKey: true });
+  assert.deepEqual(calls, ['g-h']);
+  stop();
+});
+
+it('单键与链式首键相同时在解析期告警', () => {
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (message: string) => { warnings.push(message); };
+  const stop = defineShortcuts({ 'g': () => {}, 'g-h': () => {} });
+  press('x');
+  console.warn = warn;
+  stop();
+  assert.ok(warnings.some(message => message.includes('g-h')));
+});
+
+it('带 Shift 的单键与链式首键不冲突，不告警', () => {
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (message: string) => { warnings.push(message); };
+  const calls: string[] = [];
+  const stop = defineShortcuts({ 'shift_g': () => calls.push('shift+g'), 'g-h': () => calls.push('g-h') });
+  press('g');
+  press('h');
+  console.warn = warn;
+  stop();
+  assert.deepEqual(calls, ['g-h']);
+  assert.deepEqual(warnings, []);
+});

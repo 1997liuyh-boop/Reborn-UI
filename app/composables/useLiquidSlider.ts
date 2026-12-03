@@ -32,8 +32,8 @@ export interface SliderMoveOptions {
   /** 主轴是否为竖向：竖排时沿 top / height 拉伸、横向压扁 */
   vertical: boolean;
   /**
-   * 非形变的落位是否直接到位（行内 0ms）。
-   * radio 在字体加载、换行后的重新测量直接到位，不让滑块慢慢飘过去。
+   * 切换时跳过弹簧、直接落位。只在 switching 为 true 且 liquid 为 false 时有效：
+   * liquid 为 true 的切换走液体形变，switching 为 false 的重量本来就直接落位，两种情况下它都不起作用。
    */
   instant?: boolean;
 }
@@ -44,6 +44,11 @@ export interface SliderMoveOptions {
  * 跨很多项切换时并集会覆盖整排，滑块拉成一长条，封顶后变成一段固定长度的液滴追向目标
  */
 const LIQUID_MAX_STRETCH = 1.1;
+
+/** 两个矩形的四个值是否完全相同 */
+function isSameRect(a: SliderRect, b: SliderRect) {
+  return a.left === b.left && a.top === b.top && a.width === b.width && a.height === b.height;
+}
 
 /**
  * @param element 滑块元素（模板引用、getter 均可）；用于动画途中直接写样式，省掉宿主的逐帧重渲染
@@ -89,8 +94,12 @@ export function useLiquidSlider(element?: MaybeRefOrGetter<HTMLElement | null | 
       top: `${rect.top}px`,
       width: `${rect.width}px`,
       height: `${rect.height}px`,
-      // Motion 每帧提供最终值，关闭类名过渡，避免第二层 CSS 插值拖慢跟随。
-      transitionDuration: "0ms",
+      // 位置与形变由 Motion 每帧给值，不能再叠一层 CSS 插值；只把颜色类属性留给类名上的过渡，
+      // 选中项换了配色时底色跟着渐变。不含 opacity：首次落位时它由 0 交回类名，参与过渡会淡入一下
+      // 行内值会盖过类名上的 motion-reduce:transition-none，偏好开启时这里自己关掉
+      transitionProperty: prefersReducedMotion() ? "none" : "color, background-color, border-color, box-shadow",
+      // 清掉 hide() 写的 0ms，类名上的时长才生效
+      transitionDuration: "",
       transform: vertical ? `scaleX(${scale})` : `scaleY(${scale})`,
     };
     const el = frame ? toValue(element) : undefined;
@@ -183,12 +192,12 @@ export function useLiquidSlider(element?: MaybeRefOrGetter<HTMLElement | null | 
 
     // 切换后的字体或容器重量不能打断卡片弹簧；终点没变就继续，改变时从当前画面重定向。
     if (!options.switching && !options.liquid && playback && sameAxis) {
-      if (previousTarget && Object.keys(next).every(key => next[key as keyof SliderRect] === previousTarget[key as keyof SliderRect])) return;
+      if (previousTarget && isSameRect(previousTarget, next)) return;
       animateTo(next, vertical, 1, true);
       return;
     }
 
-    if (options.switching && options.liquid && previous && !prefersReducedMotion()) {
+    if (options.switching && options.liquid && previous) {
       runLiquid(previous, next, options.vertical);
       return;
     }
@@ -200,13 +209,15 @@ export function useLiquidSlider(element?: MaybeRefOrGetter<HTMLElement | null | 
       return;
     }
     if (options.liquid && phase === "settle") {
+      // 落点没变（观察器对同一矩形又回调了一次）就让回弹继续，重启会让收拢多停顿一下
+      if (previousTarget && isSameRect(previousTarget, next)) return;
       target = next;
       animateTo(next, options.vertical, 1, true, () => { phase = "idle"; });
       return;
     }
 
     stopAnimation();
-    if (options.switching && previous && !options.instant && !prefersReducedMotion()) {
+    if (options.switching && previous && !options.instant) {
       animateTo(next, options.vertical, 1, true);
     } else {
       apply(next, options.vertical);

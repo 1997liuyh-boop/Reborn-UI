@@ -71,3 +71,42 @@ it('在组件 setup 里创建的全屏遮罩不随组件卸载释放滚动锁，
   await settle();
   assert.notEqual(lockedElement().style.overflow, 'hidden');
 });
+
+it('同一宿主上叠两个带 lock 的局部遮罩：先开的先关不动宿主样式，全部关闭后才还原', async () => {
+  // jsdom 没有 ResizeObserver，局部遮罩用它量滚动内容，这里给一个空实现
+  (globalThis as { ResizeObserver?: unknown }).ResizeObserver ??= class { observe() {} unobserve() {} disconnect() {} };
+  const panel = document.createElement('div');
+  // jsdom 算不出默认的 static，显式写上才会走「宿主改成 relative」那条路径
+  panel.style.position = 'static';
+  document.body.append(panel);
+  const first = showLoading({ target: panel, lock: true });
+  const second = showLoading({ target: panel, lock: true });
+  assert.deepEqual([panel.style.position, panel.style.overflow], ['relative', 'hidden']);
+
+  first.close();
+  await settle();
+  assert.deepEqual([panel.style.position, panel.style.overflow], ['relative', 'hidden'], '第二个遮罩还在，宿主样式要保留');
+
+  second.close();
+  await settle();
+  assert.deepEqual([panel.style.position, panel.style.overflow], ['static', ''], '全部关闭后还原为原值，而不是停在 hidden');
+  panel.remove();
+});
+
+it('target 为 null 时不创建遮罩，也不占用全屏单例', async () => {
+  const warn = console.warn;
+  const warnings: string[] = [];
+  console.warn = (message: string) => { warnings.push(message); };
+  const before = document.body.children.length;
+  const missing = showLoading({ target: null });
+  console.warn = warn;
+  assert.equal(document.body.children.length, before, '没有往页面里挂遮罩');
+  assert.equal(warnings.length, 1);
+  missing.close();
+
+  const fullscreen = showLoading({ text: '全屏' });
+  await wait();
+  assert.ok(bodyText().includes('全屏'), '之后的全屏遮罩照常创建');
+  fullscreen.close();
+  await settle();
+});

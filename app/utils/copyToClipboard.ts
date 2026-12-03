@@ -1,4 +1,5 @@
 import { hasInjectionContext } from "vue";
+import { writeClipboardText } from "~/lib/writeClipboardText";
 
 /**
  * 将指定文本写入系统剪贴板，并通过 Toast 提示结果。
@@ -7,8 +8,8 @@ import { hasInjectionContext } from "vue";
  * 不要在 setup 顶层调用（那样会在组件创建时就复制一次）。
  *
  * - 写入成功：弹出成功提示，Promise 解析为 `true`
- * - 写入失败（非安全上下文没有 `navigator.clipboard`、用户拒绝权限、页面未聚焦等）：
- *   弹出失败提示，Promise 解析为 `false`，不会产生未捕获的拒绝
+ * - 写入失败（用户拒绝权限、页面未聚焦等）：弹出失败提示，Promise 解析为 `false`，不会产生未捕获的拒绝
+ * - 非安全上下文（http 访问）没有 `navigator.clipboard` 时，退回浏览器的选区复制
  *
  * @param text - 要复制到剪贴板的文本内容
  * @returns 是否写入成功
@@ -28,25 +29,9 @@ export async function copyToClipboard(text: string): Promise<boolean> {
     ? useToast()
     : useNuxtApp().vueApp.runWithContext(() => useToast());
 
-  try {
-    // 非安全上下文（http 访问）下 navigator.clipboard 为 undefined，按失败处理
-    if (typeof navigator === "undefined" || !navigator.clipboard?.writeText) {
-      throw new Error("当前环境不支持剪贴板写入");
-    }
-    await navigator.clipboard.writeText(text);
-    toast.add({
-      title: "Success!",
-      description: "Successfully copied to clipboard.",
-      color: "success",
-    });
-    return true;
-  }
-  catch {
-    toast.add({
-      title: "复制失败",
-      description: "无法写入剪贴板，请检查浏览器权限或手动复制。",
-      color: "error",
-    });
-    return false;
-  }
+  const success = await writeClipboardText(text);
+  toast.add(success
+    ? { title: "已复制", description: "内容已写入剪贴板。", color: "success" }
+    : { title: "复制失败", description: "无法写入剪贴板，请检查浏览器权限或手动复制。", color: "error" });
+  return success;
 }

@@ -297,3 +297,94 @@ it('放置 RebornOverlayHost 后浮层在主应用里渲染：继承 provide，�
   app.unmount();
   container.remove();
 });
+
+it('props 里传的 onConfirm 监听照常调用，不被内部的确认逻辑覆盖', async () => {
+  const calls: string[] = [];
+  const dialog = useOverlay().create(DialogStub, { props: { title: '监听', onConfirm: () => calls.push('confirm') } as Record<string, unknown> });
+  const result = dialog.open();
+  await wait();
+  [...document.querySelectorAll<HTMLButtonElement>('[data-confirm]')].find(button => button.textContent === '监听')!.click();
+  await wait();
+  assert.deepEqual(calls, ['confirm']);
+  dialog.close();
+  await result;
+  useOverlay().unmount(dialog.id);
+});
+
+it('关闭状态下 patch 预设的 props 不被多余的 close() 抹掉，留到下一次打开', async () => {
+  const dialog = useOverlay().create(DialogStub, { props: { title: '初始' } });
+  dialog.patch({ title: '下一步' });
+  dialog.close();
+  const result = dialog.open();
+  await wait();
+  assert.ok([...document.querySelectorAll('[data-confirm]')].some(button => button.textContent === '下一步'));
+  dialog.close();
+  await result;
+  useOverlay().unmount(dialog.id);
+});
+
+/** 模拟 RebornDialog 的取消流程：先发 cancel，紧接着走 beforeClose，放行后才发 update:modelValue(false) */
+const GuardedStub = defineComponent({
+  props: ['beforeClose', 'modelValue'],
+  emits: ['cancel', 'closed', 'update:modelValue'],
+  setup(props, { emit }) {
+    const requestClose = () => {
+      const done = () => emit('update:modelValue', false);
+      if (props.beforeClose) props.beforeClose(done);
+      else done();
+    };
+    return () => (props.modelValue
+      ? h('div', [
+          h('button', { 'data-guard-cancel': '', 'onClick': () => { emit('cancel'); requestClose(); } }),
+          h('button', { 'data-guard-x': '', 'onClick': requestClose }),
+        ])
+      : null);
+  },
+});
+
+it('传了 beforeClose 时点取消也经它拦截：放行前保持打开，放行后以 cancel 解析；关闭按钮放行则是 undefined', async () => {
+  let release: (() => void) | undefined;
+  const dialog = useOverlay().create(GuardedStub, { props: { beforeClose: (done: () => void) => { release = done; } } as Record<string, unknown> });
+
+  let result = dialog.open();
+  await wait();
+  document.querySelector<HTMLButtonElement>('[data-guard-cancel]')!.click();
+  await wait();
+  assert.ok(document.querySelector('[data-guard-cancel]'), 'beforeClose 还没放行，浮层保持打开');
+  release!();
+  assert.equal(await result, 'cancel');
+
+  result = dialog.open();
+  await wait();
+  document.querySelector<HTMLButtonElement>('[data-guard-x]')!.click();
+  release!();
+  assert.equal(await result, undefined, '关闭按钮放行不带 cancel');
+  useOverlay().unmount(dialog.id);
+});
+
+it('发出 cancel 后没有紧接着调用 beforeClose 的组件，照旧直接关闭', async () => {
+  const LooseStub = defineComponent({
+    props: ['beforeClose', 'modelValue'],
+    emits: ['cancel'],
+    setup: (props, { emit }) => () => (props.modelValue ? h('button', { 'data-loose': '', 'onClick': () => emit('cancel') }) : null),
+  });
+  const dialog = useOverlay().create(LooseStub, { props: { beforeClose: () => {} } as Record<string, unknown> });
+  const result = dialog.open();
+  await wait();
+  document.querySelector<HTMLButtonElement>('[data-loose]')!.click();
+  assert.equal(await result, 'cancel');
+  useOverlay().unmount(dialog.id);
+});
+
+it('useOverlay() 在作用域内、create() 在事件回调里：浮层仍随该作用域注销', async () => {
+  const scope = effectScope();
+  const overlay = scope.run(() => useOverlay())!;
+  // 模拟点击回调：此刻没有活跃作用域
+  const dialog = overlay.create(DialogStub, { props: { title: '回调里创建' } });
+  const result = dialog.open();
+  await wait();
+  assert.ok(overlay.overlays.value.some(item => item.id === dialog.id));
+  scope.stop();
+  assert.equal(await result, undefined);
+  assert.ok(!useOverlay().overlays.value.some(item => item.id === dialog.id), '登记已移除');
+});
