@@ -1,19 +1,75 @@
 ---
 title: 组合式函数
-description: Reborn UI 的组合式函数与命令式工具列表，涵盖快捷键、表单状态、浮层控制、加载遮罩、滚动锁、剪贴板和文档站导航。
+description: Reborn UI 随组件一起分发的组合式函数与工具函数，按表单、浮层、交互、动效分组，标明适用端与调用位置。
 navigation: false
 ---
 
-# 组合式函数
+组件之间有不少要共用的逻辑：表单控件从 `RebornForm` 继承尺寸与禁用状态，抽屉、遮罩和加载层共用同一把页面滚动锁，下拉与气泡在宿主关闭时一起收起。这些逻辑放在 `composables/` 里，随组件源码一起进入你的项目。
 
-这一节收录可以直接在业务代码里调用的组合式函数（`app/composables`），以及两个命令式工具 `copyToClipboard`、`showLoading` 和文档站自身用到的 `useNavigation`。以 `use` 开头的需要在组件 `setup` 中调用，状态与清理跟随调用方；`copyToClipboard`、`showLoading` 是调用即执行的动作，可以放在事件回调里。除 `useFieldGroup` 两端都有实现（UniApp 端在 `packages/uniapp-project/src/composables`）外，其余都只在 Web 端提供。
+这一节逐个说明它们的签名、行为和使用边界。封装自己的表单控件或浮层时直接复用它们，行为就和库内组件一致，不必另写一套再去对齐。
 
-## 列表
+## 获取方式
 
-- [defineShortcuts](/composables/define-shortcuts)：注册全局键盘快捷键，支持组合键、链式快捷键、输入框焦点控制和布局无关模式。
-- [copyToClipboard](/composables/copy-to-clipboard)：把文本写入系统剪贴板并按结果弹出成功或失败提示，返回是否写入成功；每次调用都执行一次写入。
-- [useFieldGroup](/composables/use-field-group)：表单三层状态共享，让自定义控件继承表单的尺寸、禁用状态并参与校验（Web / UniApp）。
-- [useGlobalScrollLock](/composables/use-global-scroll-lock)：全局共享计数的页面滚动锁，自建全屏层与库内抽屉、遮罩、加载遮罩叠加时不会互相解锁，持锁方的作用域销毁时自动释放。
-- [showLoading](/composables/show-loading)：服务式加载遮罩，在逻辑代码中创建全屏或局部遮罩，返回可关闭、可更新的实例。
-- [useNavigation](/composables/use-navigation)：文档站侧边栏使用，按当前路由与顶栏平台开关取出当前分区的导航数据。
-- [useOverlay](/composables/use-overlay)：以编程方式管理 Dialog、Drawer 及其二次封装组件的打开、关闭、更新和销毁，支持异步确认，实例随创建者的作用域注销。
+`init` 按配置里的 `platform` 把对应一端的 `composables/` 与 `lib/` 复制到项目中，目标目录由 `composablesDir`（默认 `composables`）与 `libDir` 决定，之后就是你项目里的普通源码，可以直接修改。
+
+```bash
+npx reborn-ui@latest init
+```
+
+Web 端的源文件在仓库的 `app/composables`，UniApp 端在 `packages/uniapp-project/src/composables`。两端都有实现的（如 `useFieldGroup`）是两份独立的文件，差异写在各自文档的「两端差异」一节。
+
+## 调用位置
+
+| 命名 | 含义 | 在哪里调用 |
+| :--- | :--- | :--- |
+| `use` / `define` 开头 | 组合式函数：状态与清理跟随调用它的组件 | 组件 `setup` 顶层，或 `effectScope` 内 |
+| 其余（如 `showLoading`） | 工具函数：调用一次就执行一次动作 | 事件回调等任意位置；不要放在 `setup` 顶层，否则组件一创建就会执行 |
+
+卡片右上角的徽标是适用端，左下角标的是上表里的哪一类。
+
+## 表单
+
+让自定义控件接入 `RebornForm` 的尺寸、禁用与校验，以及封装组件时处理「受控 / 非受控」与「未传参数」的两个辅助函数。
+
+::composables-list{category="表单"}
+::
+
+## 浮层
+
+以编程方式打开对话框与抽屉、创建加载遮罩，以及多个浮层叠加时共用的滚动锁与关闭联动。
+
+::composables-list{category="浮层"}
+::
+
+## 交互
+
+键盘快捷键与剪贴板。
+
+::composables-list{category="交互"}
+::
+
+## 动效
+
+选中滑块、列表进出场与布局动画的协调，主要给自己封装组件的人用。
+
+::composables-list{category="动效"}
+::
+
+## 组件通信
+
+父子组件之间登记与取用彼此实例。
+
+::composables-list{category="组件通信"}
+::
+
+## 主题
+
+::composables-list{category="主题"}
+::
+
+## 站点内部
+
+只服务于本文档站、不随组件分发的函数，留作阅读站点源码时的参考。
+
+::composables-list{category="站点内部"}
+::
