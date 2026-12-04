@@ -16,6 +16,7 @@ import {
   useTemplateRef,
   watch
 } from 'vue';
+import { useDelayedToggle } from '~/composables/useDelayedToggle';
 import { useFloatingHost } from '~/composables/useFloatingHost';
 import {
   FLOATING_PANEL_RADIUS,
@@ -147,8 +148,6 @@ onBeforeUpdate(() => {
   hasContentSlot.value = !!slots.content;
 });
 
-let openTimer: ReturnType<typeof setTimeout> | null = null;
-let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let rafId: number | null = null;
 let restoreEntrance: (() => void) | undefined;
 let entranceElement: Element | undefined;
@@ -247,19 +246,6 @@ const popupStyle = computed(() =>
 
 /** 面板间距包含箭头露出高度，带箭头和无箭头时的可见间隙均为 4px。 */
 const getOffset = () => TRIGGER_GAP + (showArrow.value ? FLOATING_ARROW_DEPTH - ARROW_OVERLAP : 0);
-
-/** 清理显隐定时器，避免快速移入移出时状态错乱 */
-const clearTimers = () => {
-  if (openTimer) {
-    clearTimeout(openTimer);
-    openTimer = null;
-  }
-
-  if (closeTimer) {
-    clearTimeout(closeTimer);
-    closeTimer = null;
-  }
-};
 
 /** 裁切远离触发器的一侧，从靠近触发器的边缘开始显示。 */
 const revealClip = (side: TooltipSide, inset: string) => ({
@@ -447,32 +433,22 @@ const setOpen = (value: boolean) => {
   emit('openChange', value);
 };
 
+/** 显隐延时：开与关共用一个定时器，新请求顶掉未到点的旧请求 */
+const delayedToggle = useDelayedToggle({ set: setOpen });
+
 // 所在弹窗或抽屉关闭时一并收起，并取消尚未到点的显隐定时器
-useFloatingHost({ open: () => isVisible.value, onHidden: () => setOpen(false), onHostHidden: clearTimers });
+useFloatingHost({ open: () => isVisible.value, onHidden: () => setOpen(false), onHostHidden: delayedToggle.cancel });
 
 /** 经延时打开；delay<=0 时立即生效 */
 const requestOpen = (delay: number) => {
   if (props.disabled || !hasContent.value || (props.virtualTriggering && !anchorRef.value?.isConnected)) {
     return;
   }
-
-  clearTimers();
-  if (delay <= 0) {
-    setOpen(true);
-  } else {
-    openTimer = setTimeout(() => setOpen(true), delay);
-  }
+  delayedToggle.requestOpen(delay);
 };
 
 /** 经延时关闭；delay<=0 时立即生效 */
-const requestClose = (delay: number) => {
-  clearTimers();
-  if (delay <= 0) {
-    setOpen(false);
-  } else {
-    closeTimer = setTimeout(() => setOpen(false), delay);
-  }
-};
+const requestClose = (delay: number) => delayedToggle.requestClose(delay);
 
 /** 打开提示层（走鼠标延时，供 expose 使用） */
 const openTooltip = () => requestOpen(enterDelayMs.value);
@@ -583,7 +559,7 @@ watch(
   [isMounted, () => props.virtualTriggering, () => props.virtualRef],
   ([mounted, virtual, element], previous, onCleanup) => {
     if (!mounted) return;
-    clearTimers();
+    delayedToggle.cancel();
     if (virtual) {
       if (!element?.isConnected) {
         setOpen(false);
@@ -624,7 +600,7 @@ watch(
     // 模板 ref 置空会触发上方监听，直接移除 DOM 的场景由观察器兜底
     const observer = new MutationObserver(() => {
       if (!element.isConnected) {
-        clearTimers();
+        delayedToggle.cancel();
         setOpen(false);
       }
     });
@@ -645,7 +621,7 @@ watch(
   () => props.disabled,
   (disabled) => {
     if (disabled) {
-      clearTimers();
+      delayedToggle.cancel();
       setOpen(false);
     }
   },
@@ -653,7 +629,7 @@ watch(
 
 watch(liveText, (text) => {
   if (!text && !hasContentSlot.value) {
-    clearTimers();
+    delayedToggle.cancel();
     setOpen(false);
   }
 });
@@ -680,10 +656,10 @@ watch(isVisible, (visible) => {
 /** 监听 v-model:open 变化，同步内部状态 */
 watch(openModel, (value) => {
   if (value === true && !isVisible.value) {
-    clearTimers();
+    delayedToggle.cancel();
     setOpen(true);
   } else if (value === false && isVisible.value) {
-    clearTimers();
+    delayedToggle.cancel();
     setOpen(false);
   }
 });
@@ -709,7 +685,7 @@ onMounted(() => {
 
 onBeforeUnmount(() => {
   clearEntrance();
-  clearTimers();
+  delayedToggle.cancel();
   unbindWindowEvents();
   unbindKeyboardEvent();
   unbindOutsideClose();

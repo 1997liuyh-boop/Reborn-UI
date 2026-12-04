@@ -19,6 +19,7 @@ import RebornPagination from "~/components/reborn/ui/reborn-pagination/RebornPag
 import RebornSelect from "~/components/reborn/ui/reborn-select/RebornSelect.vue";
 import RebornScrollbar from "~/components/reborn/ui/scrollbar/RebornScrollbar.vue";
 import { FORM_ITEM_KEY, FORM_KEY, useFormInject } from "~/composables/useFieldGroup";
+import { useVirtualList } from "~/composables/useVirtualList";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import theme, { defaultTransferFieldNames } from "./reborn-transfer.config";
@@ -355,16 +356,6 @@ interface PanelDescriptor {
   setPage: (page: number) => void;
 }
 
-/** 单侧面板的虚拟滚动窗口：与 PanelDescriptor 分开计算，滚动只重算这一份 */
-interface PanelVirtualWindow {
-  /** 实际渲染的条目：开启虚拟滚动时为可视区间内的切片，否则等于当前页全部条目 */
-  rows: TransferDataRecord[];
-  /** 窗口层的纵向偏移（px） */
-  offset: number;
-  /** 占位层的总高度（px） */
-  totalHeight: number;
-}
-
 /** 列表中单行的渲染数据 */
 interface PanelRow {
   item: TransferDataRecord;
@@ -639,24 +630,28 @@ watch(
 
 // ─── 虚拟滚动 ──────────────────────────────────────────────────────
 // 占位层按「条数 × 步长」撑出真实滚动条，窗口层只渲染可视区附近的条目并按偏移平移；
-// 滚动距离与可视高度都按左右面板分开记录
+// 左右面板各用一份虚拟窗口，滚动距离与可视高度分开记录
 
 /** 首次实测前的可视高度兜底：只影响挂载瞬间多渲染几条，实测后即被替换 */
 const VIRTUAL_FALLBACK_VIEWPORT = 320;
 /** 行间距（px），与 config 中 panelList / virtualWindow 的 gap-1 保持一致 */
 const VIRTUAL_ROW_GAP = 4;
 
-/**
- * 各面板可视区首行的行号（未扣缓冲行）：只在跨行时整体替换，
- * 像素级的滚动事件不会让整个组件重渲染
- */
-const panelScrollRow = shallowRef<Record<TransferDirection, number>>({ left: 0, right: 0 });
-/** 最近一次的滚动距离（px），非响应式，只在行步长变化时用来重算行号 */
-const panelRawScrollTop: Record<TransferDirection, number> = { left: 0, right: 0 };
-const panelViewportHeight = ref<Record<TransferDirection, number>>({
-  left: VIRTUAL_FALLBACK_VIEWPORT,
-  right: VIRTUAL_FALLBACK_VIEWPORT,
-});
+function createPanelVirtual(count: () => number) {
+  return useVirtualList({
+    count,
+    itemHeight: () => props.virtualItemHeight,
+    buffer: () => props.virtualBuffer,
+    gap: VIRTUAL_ROW_GAP,
+    enabled: () => props.virtualScroll,
+    fallbackViewport: VIRTUAL_FALLBACK_VIEWPORT,
+  });
+}
+
+const panelVirtual = {
+  left: createPanelVirtual(() => visibleLeftItems.value.length),
+  right: createPanelVirtual(() => visibleRightItems.value.length),
+};
 
 const scrollbarRefs: Partial<Record<TransferDirection, InstanceType<typeof RebornScrollbar> | null>> =
   {};
@@ -667,30 +662,19 @@ function setScrollbarRef(direction: TransferDirection, el: unknown) {
 
 /** 读取滚动层（RebornScrollbar 的 wrap）的可视高度；面板未挂载或高度为 0 时保留上一次的值 */
 function measureViewport(direction: TransferDirection) {
-  const height = scrollbarRefs[direction]?.wrapRef?.clientHeight ?? 0;
-  if (height > 0 && height !== panelViewportHeight.value[direction]) {
-    panelViewportHeight.value[direction] = height;
-  }
-}
-
-/** 记录滚动距离，换算出的首行行号变化时才写入响应式状态 */
-function setPanelScrollTop(direction: TransferDirection, scrollTop: number) {
-  panelRawScrollTop[direction] = scrollTop;
-  const row = Math.floor(scrollTop / props.virtualItemHeight);
-  if (panelScrollRow.value[direction] !== row) {
-    panelScrollRow.value = { ...panelScrollRow.value, [direction]: row };
-  }
+  panelVirtual[direction].setViewport(scrollbarRefs[direction]?.wrapRef?.clientHeight ?? 0);
 }
 
 function onPanelScroll(direction: TransferDirection, payload: { scrollTop: number }) {
+  // 关闭虚拟滚动期间不记录滚动距离
   if (!props.virtualScroll) return;
-  setPanelScrollTop(direction, payload.scrollTop);
+  panelVirtual[direction].setScrollTop(payload.scrollTop);
 }
 
 /** 列表换了一批数据（搜索、翻页）时，虚拟窗口与真实滚动位置一起回到顶部 */
 function resetPanelScroll(direction: TransferDirection) {
   if (!props.virtualScroll) return;
-  setPanelScrollTop(direction, 0);
+  panelVirtual[direction].reset();
   scrollbarRefs[direction]?.setScrollTop(0, { animated: false });
 }
 
@@ -730,48 +714,20 @@ watch(
     }
     // 关闭期间不记录滚动距离，开启时以滚动层的实际位置为准
     for (const direction of ["left", "right"] as const) {
-      setPanelScrollTop(direction, scrollbarRefs[direction]?.wrapRef?.scrollTop ?? 0);
+      panelVirtual[direction].setScrollTop(scrollbarRefs[direction]?.wrapRef?.scrollTop ?? 0);
     }
     nextTick(startViewportObserver);
   },
 );
 
-// 行步长变化后，同一滚动距离对应的行号也变了，按记录的像素值重算
-watch(
-  () => props.virtualItemHeight,
-  () => {
-    if (!props.virtualScroll) return;
-    setPanelScrollTop("left", panelRawScrollTop.left);
-    setPanelScrollTop("right", panelRawScrollTop.right);
-  },
-);
-
 onBeforeUnmount(stopViewportObserver);
 
-function computeVirtualWindow(
-  items: TransferDataRecord[],
-  direction: TransferDirection,
-): PanelVirtualWindow {
-  if (!props.virtualScroll) return { rows: items, offset: 0, totalHeight: 0 };
-  const h = props.virtualItemHeight;
-  const buffer = props.virtualBuffer;
-  const total = items.length;
-  const viewport = panelViewportHeight.value[direction];
-  // 末行之后没有行间距，总高度扣掉一个间距，与非虚拟时的列表高度一致
-  const totalHeight = total ? total * h - VIRTUAL_ROW_GAP : 0;
-  // 数据变少（移走、筛选）而滚动事件尚未回报新位置时，按最大可滚距离截断，避免窗口落在数据之外渲染成空白
-  const maxRow = Math.floor(Math.max(0, totalHeight - viewport) / h);
-  const row = Math.min(panelScrollRow.value[direction], maxRow);
-  const start = Math.max(0, row - buffer);
-  const end = Math.min(total, start + Math.ceil(viewport / h) + buffer * 2);
-  return { rows: items.slice(start, end), offset: start * h, totalHeight };
+/** 单侧实际渲染的条目：开启虚拟滚动时为可视区间内的切片，否则原样返回当前页条目 */
+function sliceVirtualWindow(items: TransferDataRecord[], direction: TransferDirection) {
+  if (!props.virtualScroll) return items;
+  const { start, end } = panelVirtual[direction].range.value;
+  return items.slice(start, end);
 }
-
-/** 两侧实际渲染的条目；关闭虚拟滚动时原样返回当前页条目 */
-const panelWindows = computed<Record<TransferDirection, PanelVirtualWindow>>(() => ({
-  left: computeVirtualWindow(visibleLeftItems.value, "left"),
-  right: computeVirtualWindow(visibleRightItems.value, "right"),
-}));
 
 /**
  * 两侧实际渲染的行：在窗口切片上附带 key 与勾选态。
@@ -779,11 +735,11 @@ const panelWindows = computed<Record<TransferDirection, PanelVirtualWindow>>(() 
  * 勾选任意一条都会让全部复选框各自重渲染；这里先求值成普通布尔值再交给插槽
  */
 const panelRows = computed<Record<TransferDirection, PanelRow[]>>(() => ({
-  left: panelWindows.value.left.rows.map((item) => {
+  left: sliceVirtualWindow(visibleLeftItems.value, "left").map((item) => {
     const key = getItemKey(item);
     return { item, key, checked: leftCheckedSet.value.has(key) };
   }),
-  right: panelWindows.value.right.rows.map((item) => {
+  right: sliceVirtualWindow(visibleRightItems.value, "right").map((item) => {
     const key = getItemKey(item);
     return { item, key, checked: !props.oneWay && rightCheckedSet.value.has(key) };
   }),
@@ -797,13 +753,13 @@ const virtualRowStyle = computed(() =>
 /** 占位层高度：撑出与完整列表等长的滚动条 */
 function getVirtualPhantomStyle(direction: TransferDirection) {
   if (!props.virtualScroll) return undefined;
-  return { height: `${panelWindows.value[direction].totalHeight}px` };
+  return { height: `${panelVirtual[direction].totalHeight.value}px` };
 }
 
 /** 窗口层偏移：把当前渲染的切片平移到它在完整列表中的位置 */
 function getVirtualWindowStyle(direction: TransferDirection) {
   if (!props.virtualScroll) return undefined;
-  return { transform: `translateY(${panelWindows.value[direction].offset}px)` };
+  return { transform: `translateY(${panelVirtual[direction].offset.value}px)` };
 }
 
 // ─── 可操作条目 ────────────────────────────────────────────────────

@@ -98,6 +98,10 @@ export default defineNuxtModule({
     const index = JSON.stringify(entries.map((entry) => ({ ...entry, docPath: docRoutes.get(entry.id) ?? null })));
     await Promise.all([publicDir, serverDir].map((dir) => writeFile(join(dir, "index.json"), index, "utf8")));
 
+    // 行为清单同为生成物；缺失时写一份空的，list_behaviors 会提示先构建知识库
+    const behaviors = await readFile(join(root, "knowledge", "behaviors.json"), "utf8").catch(() => '{"behaviors":[]}');
+    await writeFile(join(serverDir, "behaviors.json"), behaviors, "utf8");
+
     // 组件条目依赖 knowledge/components（生成物不入库）；缺失时只有索引，读组件的工具退化为索引字段
     let written = 0;
     for (const { id } of entries) {

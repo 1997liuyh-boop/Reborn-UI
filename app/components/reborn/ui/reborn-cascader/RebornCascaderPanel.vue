@@ -7,7 +7,9 @@
  */
 import type { cascaderColors, CascaderFieldNames, CascaderOption, CascaderOptionValue, CascaderPanelUI, cascaderSizes, CascaderValue, VirtualListProps } from "./reborn-cascader.config";
 import type { CascaderNode } from "./reborn-cascader.tree";
-import { computed, getCurrentInstance, inject, nextTick, onBeforeUpdate, onMounted, shallowRef, watch } from "vue";
+import { computed, inject, nextTick, onMounted, shallowRef, watch } from "vue";
+import { useControlledModel } from "~/composables/useControlledModel";
+import { computeVirtualRange } from "~/composables/useVirtualList";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornCheckbox from "../reborn-checkbox/RebornCheckbox.vue";
@@ -82,37 +84,14 @@ const emit = defineEmits<{
 
 /**
  * 绑定值（v-model）。未绑定时由 defaultValue 起始，内部自行维护。
- * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值时 useModel 会改写缓存；非受控时写进去的值
- * 还会成为受控后「同值不派发」的去重基准，吞掉父级要收的事件。读取按严格受控取父级原始值，写入直接派发事件。
+ * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值不接 update 事件时 useModel 会改写缓存。
  */
 defineModel<CascaderValue>({ default: undefined });
 
 const b = tv(theme);
-const instance = getCurrentInstance()!;
-/** 父级是否在 vnode 上写了 modelValue（含 kebab 写法）：据此区分「未绑定」与「显式绑定 undefined」 */
-function isBound() {
-  const vnodeProps = instance.vnode.props ?? {};
-  return Object.hasOwn(vnodeProps, "modelValue") || Object.hasOwn(vnodeProps, "model-value");
-}
-/**
- * 受控判定。是否显式绑定也必须响应父级更新（包括未绑定切到 undefined），
- * 但只存布尔结果：shallowRef 写入相同的值不会触发依赖，下游计算只在受控状态真的变化时重算。
- */
-const bound = shallowRef(isBound());
-onBeforeUpdate(() => {
-  bound.value = isBound();
-});
-function isControlled() {
-  return bound.value;
-}
-
-/** 非受控状态下的内部值，与 RebornCheckbox 同一套写法 */
-const innerValue = shallowRef<CascaderValue>(props.defaultValue);
 
 /** 当前实际生效的值：绑定了 v-model 只认父级传入的原始值（严格受控，父级不回写就保持父值），否则取内部值 */
-const currentValue = computed<CascaderValue>(() =>
-  isControlled() ? instance.props.modelValue as CascaderValue : innerValue.value,
-);
+const currentValue = useControlledModel<CascaderValue>("modelValue", { initial: props.defaultValue });
 
 /** 规范化后的选项树 */
 const { tree, loadingKeys, loadChildren } = inject(CASCADER_TREE_KEY, undefined) ?? useCascaderState(props);
@@ -203,10 +182,9 @@ function isHighlighted(node: CascaderNode) {
 
 /* ---------------- 值的写回 ---------------- */
 
-/** 写回绑定值：受控与非受控两份状态同时更新，非受控下才不会点一下弹回去 */
+/** 写回绑定值 */
 function commitValue(value: CascaderValue) {
-  if (!isControlled()) innerValue.value = value;
-  instance.emit("update:modelValue", value);
+  currentValue.value = value;
   emit("change", value);
 }
 
@@ -331,15 +309,23 @@ const virtualThreshold = computed(() => props.virtualListProps?.threshold ?? 0);
 /**
  * 每列的滚动距离与可视高度，按「产出该列的父节点 key」记账。
  * 不走模板 ref 回调：内联箭头函数每次重渲染都会被 Vue 当成新的 ref 重新调用一遍，
- * 而回调里要写的正是 columnViews 依赖的这两个 ref，会绕成「渲染 → 写 ref → 再渲染」的死循环。
+ * 而回调里要写的正是 columnViews 依赖的状态，会绕成「渲染 → 写 ref → 再渲染」的死循环。
+ * 滚动距离不放进响应式状态：同一行内的滚动算出的窗口不变，不该让全部列重算。
  */
-const scrollTops = shallowRef<Record<string, number>>({});
+const scrollTops = new Map<string, number>();
+/** 任一列的滚动跨了行就加一，columnViews 靠它感知滚动 */
+const scrollVersion = shallowRef(0);
 const viewHeights = shallowRef<Record<string, number>>({});
 
 function onColumnScroll(key: string, event: Event) {
   const el = event.target as HTMLElement;
-  scrollTops.value = { ...scrollTops.value, [key]: el.scrollTop };
-  if (el.clientHeight) viewHeights.value = { ...viewHeights.value, [key]: el.clientHeight };
+  const h = Math.max(1, itemHeight.value);
+  const previous = scrollTops.get(key) ?? 0;
+  scrollTops.set(key, el.scrollTop);
+  if (Math.floor(previous / h) !== Math.floor(el.scrollTop / h)) scrollVersion.value++;
+  if (el.clientHeight && viewHeights.value[key] !== el.clientHeight) {
+    viewHeights.value = { ...viewHeights.value, [key]: el.clientHeight };
+  }
 }
 
 /**
@@ -347,8 +333,11 @@ function onColumnScroll(key: string, event: Event) {
  * 关联模式下每算一次都要遍历该节点名下的全部叶子，放进模板里会被反复求值。
  * 虚拟模式下只切出可视区间，上下各多留 buffer 项抵消快速滚动时的白屏。
  */
-const columnViews = computed(() =>
-  columns.value.map((column) => {
+const columnViews = computed(() => {
+  // 读一次版本号建立依赖，下面按像素值算：行高变了也能立刻算对，不必等下一次滚动
+  void scrollVersion.value;
+
+  return columns.value.map((column) => {
     const total = column.nodes.length;
     const virtual = !!props.virtualListProps && total > virtualThreshold.value;
     const toRow = (node: CascaderNode) => ({ node, ...checkStateOf(node) });
@@ -363,29 +352,34 @@ const columnViews = computed(() =>
       };
     }
 
-    const h = itemHeight.value;
-    const start = Math.max(0, Math.floor((scrollTops.value[column.key] ?? 0) / h) - itemBuffer.value);
-    const visible = Math.ceil((viewHeights.value[column.key] ?? 240) / h) + itemBuffer.value * 2;
-    const end = Math.min(total, start + visible);
+    const { start, end, offset, totalHeight } = computeVirtualRange({
+      count: total,
+      itemHeight: itemHeight.value,
+      scrollTop: scrollTops.get(column.key) ?? 0,
+      viewport: viewHeights.value[column.key] ?? 240,
+      buffer: itemBuffer.value,
+    });
 
     return {
       key: column.key,
       virtual,
-      offset: start * h,
-      totalHeight: total * h,
+      offset,
+      totalHeight,
       rows: column.nodes.slice(start, end).map(toRow),
     };
-  }),
-);
+  });
+});
 
 // 列被收起后丢掉它的滚动记录：同一个父节点再次展开时，列是重新挂载的、滚动条本就在顶部，
 // 留着旧偏移会让虚拟窗口停在一个 DOM 里并不存在的位置上。
 watch(columns, (list) => {
   const alive = new Set(list.map((column) => column.key));
-  const pick = (source: Record<string, number>) =>
-    Object.fromEntries(Object.entries(source).filter(([key]) => alive.has(key)));
-  scrollTops.value = pick(scrollTops.value);
-  viewHeights.value = pick(viewHeights.value);
+  for (const key of scrollTops.keys()) {
+    if (!alive.has(key)) scrollTops.delete(key);
+  }
+  viewHeights.value = Object.fromEntries(
+    Object.entries(viewHeights.value).filter(([key]) => alive.has(key)),
+  );
 });
 
 /* ---------------- 样式 ---------------- */

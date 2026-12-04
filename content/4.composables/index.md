@@ -1,6 +1,6 @@
 ---
 title: 组合式函数
-description: Reborn UI 随组件一起分发的组合式函数与工具函数，按表单、浮层、交互、动效分组，标明适用端与调用位置。
+description: Reborn UI 随组件一起分发的组合式函数与工具函数，按表单、浮层、列表、交互、动效、代理分组，标明适用端与调用位置。
 navigation: false
 ---
 
@@ -36,9 +36,16 @@ Web 端的源文件在仓库的 `app/composables`，UniApp 端在 `packages/unia
 
 ## 浮层
 
-以编程方式打开对话框与抽屉、创建加载遮罩，以及多个浮层叠加时共用的滚动锁与关闭联动。
+以编程方式打开对话框与抽屉、创建加载遮罩，多个浮层叠加时共用的滚动锁与关闭联动，以及自己封装浮层时要用到的定位、延时开合、触发器按键与焦点陷阱。
 
 ::composables-list{category="浮层"}
+::
+
+## 列表
+
+长列表与可选列表的共用行为：定高虚拟滚动、打字定位、把选中项滚进可视区。
+
+::composables-list{category="列表"}
 ::
 
 ## 交互
@@ -53,6 +60,13 @@ Web 端的源文件在仓库的 `app/composables`，UniApp 端在 `packages/unia
 选中滑块、列表进出场与布局动画的协调，主要给自己封装组件的人用。
 
 ::composables-list{category="动效"}
+::
+
+## 代理
+
+让 AI 代理直接读写界面：组件登记自己的状态与可执行的操作，代理按名字调用；代理发起的每一步都可以被应用识别并取消。
+
+::composables-list{category="代理"}
 ::
 
 ## 组件通信

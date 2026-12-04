@@ -9,7 +9,7 @@ interface ModelContextLike {
 }
 
 /**
- * WebMCP：向浏览器内的 AI 代理注册文档站工具（检索组件、读 API、打开文档、在演练场运行）。
+ * WebMCP：向浏览器内的 AI 代理注册文档站工具（检索组件、读 API、打开文档、在演练场运行、读写页面上的演练场参数）。
  *
  * 渐进增强：入口对象不存在就直接返回。规范入口是 document.modelContext，
  * navigator.modelContext 是 Chrome 早期实现留下的别名，只作兜底。

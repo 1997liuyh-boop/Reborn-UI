@@ -1,4 +1,4 @@
-import { tryOnScopeDispose } from "@vueuse/core";
+import { getCurrentScope, onScopeDispose } from "vue";
 import { prefersReducedMotion } from "~/lib/motion";
 import { tweenScroll } from "~/lib/scroll-tween";
 
@@ -107,7 +107,7 @@ export function useScrollIntoContainer() {
     scrollAxisIntoView(el, "x", options.inline, options.behavior);
   }
 
-  tryOnScopeDispose(() => {
+  if (getCurrentScope()) onScopeDispose(() => {
     cancel("x");
     cancel("y");
   });

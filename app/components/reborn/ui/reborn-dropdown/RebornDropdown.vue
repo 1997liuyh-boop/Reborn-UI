@@ -7,7 +7,10 @@ import type {
   DropdownUI,
   DropdownValue,
 } from './reborn-dropdown.config';
-import { computed, getCurrentInstance, inject, onBeforeUnmount, onBeforeUpdate, onMounted, provide, shallowRef, useTemplateRef, watch } from 'vue';
+import { computed, getCurrentInstance, inject, onBeforeUnmount, onMounted, provide, useTemplateRef, watch } from 'vue';
+import { useBooleanModel } from '~/composables/useControlledModel';
+import { useDelayedToggle } from '~/composables/useDelayedToggle';
+import { useRawProp } from '~/composables/useRawProp';
 import { resolvePlacement } from '~/lib/placement';
 import { cn } from '~/lib/utils';
 import RebornSelectTrigger from '../reborn-select-trigger/RebornSelectTrigger.vue';
@@ -105,41 +108,21 @@ export interface DropdownProps {
  */
 const parent = inject(DROPDOWN_INJECTION_KEY, null);
 
-/** 下拉框显隐，支持 v-model:popup-visible 受控 */
-const popupVisibleModel = defineModel<boolean>('popupVisible', { default: undefined });
+/** 下拉框显隐，支持 v-model:popup-visible 受控；显式空模型按关闭读取，未绑定时保留本地交互 */
+defineModel<boolean>('popupVisible', { default: undefined });
 const instance = getCurrentInstance()!;
-const modelProps = shallowRef(instance.vnode.props ?? {});
-onBeforeUpdate(() => { modelProps.value = { ...instance.vnode.props }; });
-const hasPopupVisible = computed(() => Object.hasOwn(modelProps.value, 'popupVisible') || Object.hasOwn(modelProps.value, 'popup-visible'));
-// 显式空模型按关闭读取，缺省状态独立保留本地交互。
-const localPopupVisible = shallowRef(false);
-const popupVisible = computed({
-  get: () => hasPopupVisible.value ? !!instance.props.popupVisible : localPopupVisible.value,
-  set: (value: boolean) => {
-    if (hasPopupVisible.value) emit('update:popupVisible', value);
-    else {
-      localPopupVisible.value = value;
-      popupVisibleModel.value = value;
-    }
-  },
-});
+const popupVisible = useBooleanModel('popupVisible');
+const { present: hasPopupVisible } = useRawProp('popupVisible');
 
 /** hover 触发的展开 / 收起延迟：前者防误触，后者留出鼠标从触发器移入面板的时间 */
 const HOVER_OPEN_DELAY = 100;
 const HOVER_CLOSE_DELAY = 150;
-let openTimer: ReturnType<typeof setTimeout> | null = null;
-let closeTimer: ReturnType<typeof setTimeout> | null = null;
-
-function clearTimers() {
-  if (openTimer) {
-    clearTimeout(openTimer);
-    openTimer = null;
-  }
-  if (closeTimer) {
-    clearTimeout(closeTimer);
-    closeTimer = null;
-  }
-}
+const hoverToggle = useDelayedToggle({
+  set: visible => (visible ? open() : close()),
+  openDelay: HOVER_OPEN_DELAY,
+  closeDelay: HOVER_CLOSE_DELAY,
+});
+const clearTimers = hoverToggle.cancel;
 
 // 模型绑定或父值改变后，旧悬停任务不能再提交交互结果。
 watch([hasPopupVisible, () => instance.props.popupVisible], clearTimers, { flush: 'sync' });
@@ -197,7 +180,6 @@ onMounted(() => {
 });
 
 onBeforeUnmount(() => {
-  clearTimers();
   unregisterFromParent?.();
 });
 
@@ -214,15 +196,14 @@ function onTriggerClick() {
 function onMouseEnter() {
   parent?.hoverEnter?.();
   if (props.trigger !== 'hover') return;
-  clearTimers();
-  if (!popupVisible.value) openTimer = setTimeout(open, HOVER_OPEN_DELAY);
+  if (popupVisible.value) clearTimers();
+  else hoverToggle.requestOpen();
 }
 
 function onMouseLeave() {
   parent?.hoverLeave?.();
   if (props.trigger !== 'hover') return;
-  clearTimers();
-  closeTimer = setTimeout(close, HOVER_CLOSE_DELAY);
+  hoverToggle.requestClose();
 }
 
 function onKeydown(e: KeyboardEvent) {

@@ -16,6 +16,8 @@ import type {
 import type { TreeConductResult } from "./useTree";
 import { computed, getCurrentInstance, nextTick, onBeforeUnmount, reactive, ref, shallowRef, toRaw, useTemplateRef, watch } from "vue";
 import { useMotionList } from '@/composables/useMotionList';
+import { useVirtualList } from "~/composables/useVirtualList";
+import { tweenScroll } from "~/lib/scroll-tween";
 import { cn } from "~/lib/utils";
 // 兄弟组件一律显式导入：经 CLI 复制到使用方项目后，不能指望对方的自动导入按同样的名字解析（如 Nuxt 的 pathPrefix）
 import RebornCheckbox from "../reborn-checkbox/RebornCheckbox.vue";
@@ -567,24 +569,26 @@ const vMotionList = listMotion.directive;
 
 /** 滚动容器引用 */
 const scrollRef = useTemplateRef<HTMLElement>("scrollRef");
-/** 当前滚动位置，虚拟滚动切片的依据 */
-const scrollTop = shallowRef(0);
 /** 视口外上下各多渲染的行数，避免快速滚动露白 */
 const OVERSCAN = 5;
 
-/**
- * 虚拟滚动的可见切片起点（含）。起止拆成两个返回数字的 computed：
- * 滚动时只要起止下标不变，下游切片就不重算，不会每个 scroll 事件都重渲染整棵树
- */
-const startIndex = computed(() =>
-  useVirtual.value ? Math.max(0, Math.floor(scrollTop.value / props.itemHeight) - OVERSCAN) : 0,
-);
-/** 虚拟滚动的可见切片终点（不含） */
-const endIndex = computed(() => {
-  if (!useVirtual.value) return flatNodes.value.length;
-  const viewportCount = Math.ceil((props.height ?? 0) / props.itemHeight);
-  return Math.min(flatNodes.value.length, startIndex.value + viewportCount + OVERSCAN * 2);
+const virtualList = useVirtualList({
+  count: () => flatNodes.value.length,
+  itemHeight: () => props.itemHeight,
+  buffer: OVERSCAN,
+  enabled: useVirtual,
 });
+/** totalHeight 是虚拟滚动内容总高度，offsetY 是切片相对内容顶部的位移 */
+const { totalHeight, offset: offsetY, setScrollTop, onScroll: handleScroll } = virtualList;
+// 可视高度按 height（最大高度）算，不实测容器
+watch(() => props.height, (height) => virtualList.setViewport(height ?? 0), { immediate: true });
+
+/**
+ * 切片起点（含）与终点（不含）拆成两个返回数字的 computed：
+ * 滚动跨行但起止下标没变（贴近首尾）时，下游切片不重算，不会重渲染整棵树
+ */
+const startIndex = computed(() => virtualList.range.value.start);
+const endIndex = computed(() => virtualList.range.value.end);
 
 /** 实际渲染的节点 */
 const renderNodes = computed(() =>
@@ -592,15 +596,6 @@ const renderNodes = computed(() =>
     ? flatNodes.value.slice(startIndex.value, endIndex.value)
     : flatNodes.value,
 );
-
-/** 虚拟滚动内容总高度 */
-const totalHeight = computed(() => flatNodes.value.length * props.itemHeight);
-/** 切片相对内容顶部的位移 */
-const offsetY = computed(() => startIndex.value * props.itemHeight);
-
-function handleScroll(event: Event) {
-  scrollTop.value = (event.target as HTMLElement).scrollTop;
-}
 
 /**
  * 根容器内联样式：height 作为最大高度（对齐 antd），节点少时按内容撑开、超出后成为滚动容器，
@@ -903,14 +898,12 @@ export interface TreeScrollToOptions {
   behavior?: "auto" | "smooth";
 }
 
-/** 平滑滚动的 rAF 句柄；新一次滚动或组件卸载时取消，避免两段动画抢同一个 scrollTop */
-let scrollAnimationFrame: number | null = null;
+/** 进行中的平滑滚动的取消动作；新一次滚动或组件卸载时取消，避免两段动画抢同一个 scrollTop */
+let cancelScrollTween: (() => void) | null = null;
 
 function cancelScrollAnimation() {
-  if (scrollAnimationFrame !== null) {
-    cancelAnimationFrame(scrollAnimationFrame);
-    scrollAnimationFrame = null;
-  }
+  cancelScrollTween?.();
+  cancelScrollTween = null;
 }
 
 /**
@@ -920,20 +913,22 @@ function cancelScrollAnimation() {
 function animateScrollTop(container: HTMLElement, target: number) {
   cancelScrollAnimation();
   const from = container.scrollTop;
-  const distance = target - from;
-  if (distance === 0) return;
-  // 时长随距离在 150~400ms 之间取值：短距离不拖沓，长距离不瞬移
-  const duration = Math.min(400, Math.max(150, Math.abs(distance) * 0.25));
-  const start = performance.now();
-  const step = (now: number) => {
-    const progress = Math.min(1, (now - start) / duration);
+  if (target === from) return;
+  cancelScrollTween = tweenScroll({
+    from,
+    to: target,
+    // 时长随距离在 150~400ms 之间取值：短距离不拖沓，长距离不瞬移
+    duration: Math.min(400, Math.max(150, Math.abs(target - from) * 0.25)),
     // easeOutCubic：先快后慢，落点前减速便于视线锁定目标行
-    const eased = 1 - (1 - progress) ** 3;
-    container.scrollTop = from + distance * eased;
-    scrollTop.value = container.scrollTop;
-    scrollAnimationFrame = progress < 1 ? requestAnimationFrame(step) : null;
-  };
-  scrollAnimationFrame = requestAnimationFrame(step);
+    easing: (t) => 1 - (1 - t) ** 3,
+    setScroll: (value) => {
+      container.scrollTop = value;
+      setScrollTop(container.scrollTop);
+    },
+    onComplete: () => {
+      cancelScrollTween = null;
+    },
+  });
 }
 
 /** 节点相对滚动容器内容顶部的布局位置：沿 offsetParent 链累加，不含 transform，行级过渡途中也取最终位置 */
@@ -1018,7 +1013,7 @@ async function scrollTo(options: TreeScrollToOptions) {
     } else {
       cancelScrollAnimation();
       container.scrollTop = top;
-      scrollTop.value = top;
+      setScrollTop(top);
     }
   }
 }

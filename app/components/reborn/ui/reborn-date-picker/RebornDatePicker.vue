@@ -6,6 +6,8 @@ import type { DatePickerPanelProps } from "../reborn-date-picker-panel/RebornDat
 import type { SelectTriggerProps } from "../reborn-select-trigger/RebornSelectTrigger.vue";
 import type { datePickerColors, DatePickerFieldUI, datePickerSizes, datePickerVariants } from "./reborn-date-picker.config";
 import { computed, nextTick, onBeforeUpdate, shallowRef, watch } from "vue";
+import { useFormInject } from "~/composables/useFieldGroup";
+import { useTriggerKeydown } from "~/composables/useTriggerKeydown";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornBadge from "../reborn-badge/RebornBadge.vue";
@@ -717,21 +719,16 @@ function onOutsideClose(event?: Event) {
 }
 
 /**
- * 键盘交互：收起时 ↓ / Enter / 空格展开，展开时 Esc 收起
+ * 键盘交互：收起时 ↓ / Enter / 空格展开，展开时 Esc 收起。
+ * 禁用判断留在 toggle 里：禁用时展开键照样拦掉默认行为，只是不展开
  */
-function onKeydown(e: KeyboardEvent) {
-  if (!isOpen.value) {
-    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      toggle();
-    }
-    return;
-  }
-  if (e.key === "Escape") {
-    e.preventDefault();
+const onKeydown = useTriggerKeydown({
+  isOpen: () => isOpen.value,
+  open: toggle,
+  close: () => {
     isOpen.value = false;
-  }
-}
+  },
+});
 
 defineExpose({
   /** 清空绑定值，触发 clear 与 change */

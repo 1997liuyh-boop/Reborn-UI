@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ClassValue } from 'clsx';
 import type { badgeColors, badgeSizes, BadgeUI, badgeVariants } from './reborn-badge.config';
-import { computed, getCurrentInstance, onBeforeUpdate, shallowRef } from 'vue'
+import { computed, onBeforeUpdate, shallowRef } from 'vue'
+import { useBooleanModel } from '~/composables/useControlledModel'
 import { useFormInject } from '~/composables/useFieldGroup'
 import { tv } from '~/lib/tv'
 import { cn } from '~/lib/utils'
@@ -91,41 +92,14 @@ export interface BadgeSlots {
 export type BadgeSlotUi = Record<keyof UiProps, (opts?: { class?: ClassValue }) => string>
 
 /**
- * 是否显示（v-model:show）与可选中模式的选中态（v-model:checked），未传时走内部非受控状态。
- * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值时 useModel 会改写缓存；非受控时写进去的值
- * 还会成为受控后「同值不派发」的去重基准，吞掉父级要收的事件。读取按严格受控取父级原始值，写入直接派发事件。
+ * 是否显示（v-model:show）与可选中模式的选中态（v-model:checked）。
+ * defineModel 只负责声明属性与 update 事件，读写交给 useBooleanModel：绑定时只认父值（显式 undefined / null 按隐藏 / 未选中），
+ * 父级不回写就保持；未绑定时由内部状态承载，默认可见、未选中。
  */
 defineModel<boolean>('show', { default: undefined })
 defineModel<boolean>('checked', { default: undefined })
-const instance = getCurrentInstance()!
-/** 父级是否在 vnode 上写了该属性：据此区分「未绑定」与「显式绑定 undefined」 */
-function isBound(name: 'show' | 'checked') {
-    return Object.hasOwn(instance.vnode.props ?? {}, name)
-}
-/** 受控判定只存布尔结果：shallowRef 写入相同的值不触发依赖，show / checked 只在受控状态真的变化时重算 */
-const showBound = shallowRef(isBound('show'))
-const checkedBound = shallowRef(isBound('checked'))
-onBeforeUpdate(() => {
-    showBound.value = isBound('show')
-    checkedBound.value = isBound('checked')
-})
-const localShow = shallowRef(true)
-const localChecked = shallowRef(false)
-/** 严格受控：绑定时只认父值（显式 undefined / null 按隐藏），父级不回写就保持；未绑定时由本地状态承载 */
-const show = computed({
-    get: () => showBound.value ? !!instance.props.show : localShow.value,
-    set: (value: boolean) => {
-        if (!showBound.value) localShow.value = value
-        instance.emit('update:show', value)
-    }
-})
-const checked = computed({
-    get: () => checkedBound.value ? !!instance.props.checked : localChecked.value,
-    set: (value: boolean) => {
-        if (!checkedBound.value) localChecked.value = value
-        instance.emit('update:checked', value)
-    }
-})
+const show = useBooleanModel('show', true)
+const checked = useBooleanModel('checked')
 
 const { orientation, size: fieldGroupSize } = useFormInject(props)
 

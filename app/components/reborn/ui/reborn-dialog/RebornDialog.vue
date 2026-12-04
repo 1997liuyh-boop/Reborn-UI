@@ -3,6 +3,7 @@ import type { ButtonProps } from "../reborn-button/RebornButton.vue";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { runMotion, stopMotion } from "@/lib/motion";
 import { provideFloatingHost } from "~/composables/useFloatingHost";
+import { useFocusTrap } from "~/composables/useFocusTrap";
 import { useGlobalScrollLock } from "~/composables/useGlobalScrollLock";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
@@ -243,6 +244,12 @@ const mergedOpen = computed(() => Boolean(model.value));
 
 /** 遮罩穿透仅在 modal=false 时生效 */
 const penetrable = computed(() => !props.modal && props.modalPenetrable);
+
+/**
+ * Tab 圈在面板内。可穿透时背后页面本就可以操作，不圈；
+ * 打开后的聚焦与关闭后的归还沿用下方的 onOpened / onClosed，这里只接管 Tab
+ */
+const focusTrap = useFocusTrap({ container: panelRef, enabled: () => !penetrable.value });
 
 /**
  * Teleport 实际目标：appendToBody 强制 body，否则取 appendTo（默认 body）。
@@ -641,12 +648,25 @@ function onClosed() {
   emit("closed");
 }
 
+/**
+ * 焦点是否在面板外的别处。正文里的下拉、气泡卡片把面板传送到了 body，焦点在它们里面时 Tab 交还给它们自己，
+ * 否则气泡里的两个输入框之间都无法 Tab。入场动画期间焦点还停在打开前的元素上，不算在内
+ */
+function isFocusInOtherLayer() {
+  const focused = document.activeElement;
+  return !!focused && focused !== document.body && focused !== previousFocus.value && !panelRef.value?.contains(focused);
+}
+
 function onKeydown(event: KeyboardEvent) {
-  // 嵌套时每个可见实例都在 document 上监听，只让最上层响应，避免一次 ESC 关掉整串弹窗
-  if (event.key !== "Escape" || !visible.value || !isTopOverlay(overlayId)) {
+  // 嵌套时每个可见实例都在 document 上监听，只让最上层响应，避免一次 ESC 关掉整串弹窗、下层弹窗抢走上层的 Tab
+  if (!visible.value || !isTopOverlay(overlayId)) {
     return;
   }
-  if (props.closeOnPressEscape) {
+  if (event.key === "Tab") {
+    if (!isFocusInOtherLayer()) focusTrap.handleTab(event);
+    return;
+  }
+  if (event.key === "Escape" && props.closeOnPressEscape) {
     event.stopImmediatePropagation();
     requestClose();
   }
