@@ -13,8 +13,11 @@ import { effectScope, getCurrentScope, onScopeDispose } from 'vue';
 // 模块级共享状态：Drawer / Overlay / v-loading / showLoading 共用
 let globalLockCount = 0;
 let isHtmlLocked: Ref<boolean> | null = null;
-const scrollbarGutterClass = '[scrollbar-gutter:stable]';
-let addedScrollbarGutter = false;
+/**
+ * 上锁时给根元素写的滚动条占位，记下原来的行内值以便还原；null 表示本模块没有写过。
+ * 直接写行内样式而不是加 Tailwind 类：文件复制进使用方项目后，Tailwind 未必扫描得到这个文件，类名加上了也没有样式
+ */
+let previousScrollbarGutter: string | null = null;
 
 /**
  * 获取一个全局滚动锁的使用凭据
@@ -50,13 +53,13 @@ export function useGlobalScrollLock() {
         // 使用浏览器原生占位而非 body 间距补偿，避免破坏 sticky 与已有布局。
         const hasScrollbar = root.clientWidth > 0 && window.innerWidth > root.clientWidth;
         const hasStableGutter = getComputedStyle(root).scrollbarGutter?.includes('stable');
-        addedScrollbarGutter = hasScrollbar && !hasStableGutter && !root.classList.contains(scrollbarGutterClass);
-        if (addedScrollbarGutter) root.classList.add(scrollbarGutterClass);
+        if (hasScrollbar && !hasStableGutter) {
+          previousScrollbarGutter = root.style.scrollbarGutter;
+          root.style.scrollbarGutter = 'stable';
+        }
       }
       globalLockCount++;
-      if (globalLockCount > 0) {
-        if (isHtmlLocked) isHtmlLocked.value = true;
-      }
+      if (isHtmlLocked) isHtmlLocked.value = true;
     }
   };
 
@@ -67,9 +70,11 @@ export function useGlobalScrollLock() {
       globalLockCount--;
       if (globalLockCount <= 0) {
         if (isHtmlLocked) isHtmlLocked.value = false;
-        // 最后一把锁释放后仅移除本模块添加的类，保留使用方原有配置。
-        if (addedScrollbarGutter) document.documentElement.classList.remove(scrollbarGutterClass);
-        addedScrollbarGutter = false;
+        // 最后一把锁释放后只还原本模块写的占位，保留使用方原有配置。
+        if (previousScrollbarGutter !== null) {
+          document.documentElement.style.scrollbarGutter = previousScrollbarGutter;
+          previousScrollbarGutter = null;
+        }
       }
     }
   };
@@ -82,3 +87,6 @@ export function useGlobalScrollLock() {
 
   return { acquire, release, isHolding };
 }
+
+/** useGlobalScrollLock 返回的锁凭据 */
+export type GlobalScrollLock = ReturnType<typeof useGlobalScrollLock>;

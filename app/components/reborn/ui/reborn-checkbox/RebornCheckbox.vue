@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ClassValue } from "clsx";
 import type { checkboxColors, checkboxSizes, CheckboxValue, checkboxVariants } from "./reborn-checkbox.config";
-import { computed, getCurrentInstance, inject, nextTick, normalizeClass, normalizeStyle, onBeforeUpdate, shallowRef, useAttrs } from "vue";
+import { computed, inject, nextTick, normalizeClass, normalizeStyle, useAttrs } from "vue";
+import { useControlledModel } from "~/composables/useControlledModel";
 import { useFormInject } from "~/composables/useFieldGroup";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
@@ -96,9 +97,8 @@ const emit = defineEmits<{
 }>();
 
 /**
- * 绑定值（v-model）；显式 default: undefined 跳过 Boolean 类型未传时被强转为 false 的规则，保住非受控判断。
- * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值时 useModel 会改写缓存；非受控时写进去的值
- * 还会成为受控后「同值不派发」的去重基准，吞掉父级要收的事件。读取按严格受控取父级原始值，写入直接派发事件。
+ * 绑定值（v-model）；显式 default: undefined 跳过 Boolean 类型未传时被强转为 false 的规则。
+ * 这里只声明属性与 update:modelValue，读写交给下方的 useControlledModel。
  */
 defineModel<CheckboxValue | CheckboxValue[]>({ default: undefined });
 
@@ -108,23 +108,6 @@ defineModel<CheckboxValue | CheckboxValue[]>({ default: undefined });
 const b = tv(theme);
 
 const attrs = useAttrs();
-const instance = getCurrentInstance()!;
-/** 父级是否在 vnode 上写了 modelValue（含 kebab 写法）：据此区分「未绑定」与「显式绑定 undefined」 */
-function isBound() {
-  const vnodeProps = instance.vnode.props ?? {};
-  return Object.hasOwn(vnodeProps, "modelValue") || Object.hasOwn(vnodeProps, "model-value");
-}
-/**
- * 受控判定。是否显式绑定也必须响应父级更新（包括未绑定切到 undefined），
- * 但只存布尔结果：shallowRef 写入相同的值不会触发依赖，下游计算只在受控状态真的变化时重算。
- */
-const bound = shallowRef(isBound());
-onBeforeUpdate(() => {
-  bound.value = isBound();
-});
-function isControlled() {
-  return bound.value;
-}
 
 /**
  * 注入父级 CheckboxGroup 状态（如果存在）
@@ -142,21 +125,20 @@ const {
 } = useFormInject(props);
 
 /**
- * 非受控状态的内部值，未绑定 v-model 时以 defaultValue（优先）或 defaultChecked 起始
+ * 自身的绑定值：绑定了 v-model 时只认父级传入的原始值（严格受控，只传值不接 update 事件时点击不改变显示，
+ * 与 Badge / Overlay / UniApp 端一致）；未绑定时取内部值，以 defaultValue（优先）或 defaultChecked 起始
  */
-const innerValue = shallowRef<CheckboxValue | CheckboxValue[]>(props.defaultValue ?? props.defaultChecked);
+const ownValue = useControlledModel<CheckboxValue | CheckboxValue[] | undefined>("modelValue", {
+  initial: props.defaultValue ?? props.defaultChecked,
+});
 
 /**
  * 当前实际生效的值
  * 优先级：CheckboxGroup.modelValue > v-model 绑定值 > 非受控内部值
  */
-const currentValue = computed<CheckboxValue | readonly CheckboxValue[] | undefined>(() => {
-  if (checkboxGroup) {
-    return checkboxGroup.modelValue.value;
-  }
-  // 严格受控：只认父级传入的原始值，只传值不接 update 事件时点击不改变显示（与 Badge / Overlay / UniApp 端一致）
-  return isControlled() ? instance.props.modelValue as CheckboxValue | CheckboxValue[] : innerValue.value;
-});
+const currentValue = computed<CheckboxValue | readonly CheckboxValue[] | undefined>(() =>
+  checkboxGroup ? checkboxGroup.modelValue.value : ownValue.value,
+);
 
 /**
  * 当前选项对应的值（优先使用 value，次选 label）
@@ -281,9 +263,7 @@ function inputAttrs() {
  * @param event 触发本次更新的原生事件
  */
 function updateValue(nextValue: CheckboxValue | CheckboxValue[], event: Event) {
-  // 非受控内部值同步维护：未绑定 v-model 时由它承载状态
-  if (!isControlled()) innerValue.value = nextValue;
-  instance.emit("update:modelValue", nextValue);
+  ownValue.value = nextValue;
   // 受控绑定下派发后同步回读仍是父级旧值，事件载荷一律用本地新值
   emit("change", nextValue, event);
 }

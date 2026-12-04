@@ -5,6 +5,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, shallowRef, useId, useT
 import { runMotion } from '@/lib/motion';
 import { useBooleanModel } from '~/composables/useControlledModel';
 import { provideFloatingHost } from '~/composables/useFloatingHost';
+import { getFocusableElements, useFocusTrap } from '~/composables/useFocusTrap';
 import { useGlobalScrollLock } from '~/composables/useGlobalScrollLock';
 import { tv } from '~/lib/tv';
 import { cn } from '~/lib/utils';
@@ -182,14 +183,8 @@ function resolveTarget() {
     target.value = typeof requested === 'string' ? document.querySelector<HTMLElement>(requested) ?? document.body : requested;
   } catch { target.value = document.body; }
 }
-function focusableElements() {
-  return [...(panel.value?.querySelectorAll<HTMLElement>('a[href],button,input,textarea,select,[tabindex]') ?? [])]
-    .filter(el => el.tabIndex >= 0 && !el.matches(':disabled,[hidden],input[type="hidden"]') && !el.closest('[inert],[hidden]') && getComputedStyle(el).display !== 'none' && getComputedStyle(el).visibility !== 'hidden');
-}
-function focusContent() {
-  const autofocus = panel.value?.querySelector<HTMLElement>('[autofocus]');
-  (autofocus ?? focusableElements()[0] ?? panel.value)?.focus({ preventScroll: true });
-}
+// 只用初始聚焦与焦点拉回：previousFocus 要在面板渲染前记下，与 activate 的时机对不上，仍由组件自己记录和归还
+const { focusFirst: focusContent, handleFocusin } = useFocusTrap({ container: panel });
 function restoreFocus() {
   if (previousFocus?.isConnected) previousFocus.focus({ preventScroll: true });
   previousFocus = null;
@@ -265,7 +260,7 @@ function onKeydown(event: KeyboardEvent) {
     event.preventDefault(); event.stopImmediatePropagation(); requestClose();
   }
   if (event.key !== 'Tab' || penetrable.value) return;
-  const elements = focusableElements();
+  const elements = getFocusableElements(panel.value);
   const first = elements[0]; const last = elements.at(-1);
   if (!first) { event.preventDefault(); panel.value?.focus(); return; }
   if (!panel.value?.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
@@ -273,7 +268,7 @@ function onKeydown(event: KeyboardEvent) {
   }
 }
 function onFocusin(event: FocusEvent) {
-  if (active.value && visible.value && !penetrable.value && isTopOverlay(id) && !wrapper.value?.contains(event.target as Node)) focusContent();
+  if (active.value && visible.value && !penetrable.value && isTopOverlay(id)) handleFocusin(event);
 }
 
 let drag: { pointerId: number; origin: number; size: number; extent: number } | undefined;

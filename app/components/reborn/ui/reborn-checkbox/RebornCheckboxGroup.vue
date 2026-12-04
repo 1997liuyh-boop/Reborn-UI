@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import type { ClassValue } from 'clsx'
 import type { checkboxColors, checkboxDirections, CheckboxFieldNames, CheckboxOption, checkboxSizes, CheckboxValue, checkboxVariants } from './reborn-checkbox.config'
-import { computed, getCurrentInstance, onBeforeUpdate, provide, readonly, shallowRef, toRef } from 'vue'
+import { computed, provide, readonly, toRef } from 'vue'
+import { useControlledModel } from '~/composables/useControlledModel'
 import { useFormInject } from "~/composables/useFieldGroup";
 import { tv } from '~/lib/tv'
 import { cn } from '~/lib/utils'
@@ -48,11 +49,7 @@ const emit = defineEmits<{
     (e: 'change', value: CheckboxValue[], ev: Event): void
 }>()
 
-/**
- * 绑定值（v-model），为选中项的值数组；显式 default: undefined 保住非受控判断。
- * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值时 useModel 会改写缓存；非受控时写进去的值
- * 还会成为受控后「同值不派发」的去重基准，吞掉父级要收的事件。读取按严格受控取父级原始值，写入直接派发事件。
- */
+/** 绑定值（v-model），为选中项的值数组；这里只声明属性与 update:modelValue，读写交给下方的 useControlledModel */
 defineModel<CheckboxValue[]>({ default: undefined })
 
 /**
@@ -68,32 +65,13 @@ const {
 } = useFormInject(props);
 
 /**
- * 非受控状态的内部值，未绑定 v-model 时以 defaultValue 起始
+ * 当前实际生效的选中值数组：绑定了 v-model 时只认父级传入的值（严格受控，父级不回写就保持父值，显式 undefined / null 按空数组），
+ * 未绑定时取内部值，以 defaultValue 起始
  */
-const innerValue = shallowRef<CheckboxValue[]>(props.defaultValue ?? [])
-
-const instance = getCurrentInstance()!
-/** 父级是否在 vnode 上写了 modelValue（含 kebab 写法）：据此区分「未绑定」与「显式绑定 undefined」 */
-function isBound() {
-    const vnodeProps = instance.vnode.props ?? {}
-    return Object.hasOwn(vnodeProps, 'modelValue') || Object.hasOwn(vnodeProps, 'model-value')
-}
-/**
- * 受控判定。是否显式绑定也必须响应父级更新（包括未绑定切到 undefined），
- * 但只存布尔结果：shallowRef 写入相同的值不会触发依赖，下游计算只在受控状态真的变化时重算。
- */
-const bound = shallowRef(isBound())
-onBeforeUpdate(() => {
-    bound.value = isBound()
+const currentValue = useControlledModel<CheckboxValue[]>('modelValue', {
+    initial: props.defaultValue ?? [],
+    resolve: value => (value as CheckboxValue[] | null | undefined) ?? [],
 })
-function isControlled() {
-    return bound.value
-}
-
-/**
- * 当前实际生效的选中值数组：受控时只认父级传入的原始值（严格受控，父级不回写就保持父值），非受控时取内部值
- */
-const currentValue = computed<CheckboxValue[]>(() => isControlled() ? (instance.props.modelValue as CheckboxValue[] | undefined) ?? [] : innerValue.value)
 
 /**
  * 选中数量是否已达 max 上限
@@ -158,9 +136,7 @@ const updateValue = (value: CheckboxValue, ev: Event) => {
         nextValue.push(value)
     }
 
-    // 非受控内部值同步维护：未绑定 v-model 时由它承载状态
-    if (!isControlled()) innerValue.value = nextValue
-    instance.emit('update:modelValue', nextValue)
+    currentValue.value = nextValue
     // 受控绑定下派发后同步回读仍是父级旧值，事件载荷一律用本地新值
     emit('change', nextValue, ev)
     validate('change')

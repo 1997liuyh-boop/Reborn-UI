@@ -17,6 +17,8 @@ export interface ScrollTweenOptions {
   duration: number
   setScroll: (value: number) => void
   onComplete?: () => void
+  /** 缓动函数：进度 0~1 → 0~1；缺省 ease-in-out */
+  easing?: (t: number) => number
 }
 
 /** 用 rAF 把滚动位置从 from 补间到 to；返回取消动作，取消时不触发完成回调。减弱动画偏好下直接落到终点 */
@@ -32,7 +34,7 @@ export function tweenScroll(options: ScrollTweenOptions): () => void {
   function step(now: number) {
     if (cancelled) return
     const progress = Math.min(1, (now - start) / options.duration)
-    options.setScroll(options.from + (options.to - options.from) * easeInOut(progress))
+    options.setScroll(options.from + (options.to - options.from) * (options.easing ?? easeInOut)(progress))
     if (progress < 1) {
       frame = requestAnimationFrame(step)
     }

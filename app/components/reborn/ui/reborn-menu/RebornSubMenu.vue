@@ -6,6 +6,7 @@ import type { ItemType, MenuContext, MenuUI } from "./reborn-menu.config";
 import { defaultWindow, useEventListener } from "@vueuse/core";
 import { computed, inject, nextTick, onBeforeUnmount, onMounted, provide, shallowRef, useSlots, useTemplateRef, watch } from "vue";
 import { motionPresets, runMotion, stopMotion } from "@/lib/motion";
+import { useDelayedToggle } from "~/composables/useDelayedToggle";
 import { resolveFloatingPosition } from "~/lib/floating";
 import { cn } from "~/lib/utils";
 import theme, { getMenuFallbackChar, MENU_INJECTION_KEY, MENU_INLINE_INDENT } from "./reborn-menu.config";
@@ -423,15 +424,13 @@ watch(popupRef, (newVal, oldVal) => {
 });
 
 let cancelClose: (() => void) | null = null;
-let openTimer: ReturnType<typeof setTimeout> | null = null;
-
+/** 悬停展开的延时。关闭定时器由根菜单统一登记（scheduleClose），所以这里只用到「开」这一半 */
+const hoverOpen = useDelayedToggle({
+  set: () => { menuContext?.handleOpen(props.index, indexPath.value); },
+  openDelay: effectiveShowTimeout,
+});
 /** 清除本组件挂起的展开定时器 */
-function clearOpenTimer() {
-  if (openTimer) {
-    clearTimeout(openTimer);
-    openTimer = null;
-  }
-}
+const clearOpenTimer = hoverOpen.cancel;
 
 /** 清除本组件挂起的关闭定时器 */
 function clearOwnCloseTimer() {
@@ -478,16 +477,7 @@ function handleMouseEnter() {
   // 已展开时无需再排队，避免重复触发 open 事件
   if (isOpened.value) return;
 
-  clearOpenTimer();
-  const delay = effectiveShowTimeout.value;
-  if (delay <= 0) {
-    menuContext.handleOpen(props.index, indexPath.value);
-    return;
-  }
-  openTimer = setTimeout(() => {
-    menuContext.handleOpen(props.index, indexPath.value);
-    openTimer = null;
-  }, delay);
+  hoverOpen.requestOpen();
 }
 
 function handleMouseLeave() {

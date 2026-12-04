@@ -104,3 +104,25 @@ it('useRawProp 认连字符键（模板里写 model-value 时 vnode.props 保留
   assert.equal(seen, true);
   unmount();
 });
+
+it('useRawProp 的 value 给出调用方传入的原始值，未传为 undefined，父级增删属性后跟着刷新', async () => {
+  let seen: ReturnType<typeof useRawProp> | undefined;
+  const Probe = defineComponent({
+    props: { size: { type: String, default: 'md' } },
+    setup(props) {
+      seen = useRawProp('size');
+      return () => h('i', props.size);
+    },
+  });
+  const size = shallowRef<string | undefined>('lg');
+  const { unmount } = mount(() => (size.value === undefined ? h(Probe) : h(Probe, { size: size.value })));
+  assert.deepEqual([seen!.present.value, seen!.value.value], [true, 'lg']);
+  size.value = undefined;
+  await wait();
+  assert.deepEqual([seen!.present.value, seen!.value.value], [false, undefined], '默认值 md 不算调用方传入');
+  unmount();
+});
+
+it('在 setup 之外调用 useControlledModel 立即报错，不等到第一次写入', () => {
+  assert.throws(() => useControlledModel<number>('modelValue', { initial: 0 }), /必须在组件 setup 中同步调用/);
+});

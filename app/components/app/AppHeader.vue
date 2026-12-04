@@ -14,15 +14,12 @@ const { isEnabled: isAssistantEnabled } = useAssistant();
 
 const navigation = inject(navigationKey, undefined);
 
-/**
- * 顶部分类显示文案：保持英文混排
- * 入门指南 / Components / Changelogs / Composables
- */
+/** 顶部分类统一使用中文文案。 */
 const SECTION_LABELS: Record<string, string> = {
   "/getting-started": "入门指南",
-  "/components": "Components",
-  "/changelogs": "Changelogs",
-  "/composables": "Composables",
+  "/components": "组件",
+  "/changelogs": "更新日志",
+  "/composables": "组合式函数",
 };
 
 /** 顶级分类：桌面端收进胶囊右侧的快捷菜单，移动端抽屉里平铺 */
@@ -64,22 +61,22 @@ const githubUrl = computed(() => appConfig.github && appConfig.github.url ? Stri
 /** lg 起顶栏是悬浮胶囊，左右边界由侧栏与本页目录实测得到 */
 const { vars: boundsVars, settled: boundsSettled } = useFloatingHeaderBounds();
 
-/**
- * lg 起根节点只是一条透明的占位带（仍是 sticky 的 64px，正文的 -mt-16 / pt-16 不用改），
- * 不拦截点击；真正的顶栏是里面的容器：48px 高的毛玻璃胶囊，左右外边距取实测边界。
- */
+/** 胶囊和阅读进度共享水平边界，首次测量时一起过渡。 */
+const capsuleBounds = computed(() => [
+  "lg:ms-(--app-header-left,16px) lg:me-(--app-header-right,16px)",
+  boundsSettled.value ? "" : "lg:transition-[margin] lg:duration-300",
+].join(" "));
+
 const headerUi = computed(() => ({
-  // 上下留白用根节点的内边距：写成容器的外边距会穿透 sticky 根节点折叠出去，吸顶后胶囊顶到视口上沿
-  // app.config 给根节点的点阵纱网（背景图 + 模糊）在 lg 起挪到胶囊上，根节点本身全透明
-  root: "lg:bg-none lg:border-b-0 lg:backdrop-blur-none lg:backdrop-saturate-100 lg:pointer-events-none lg:py-2",
+  // 桌面端根节点是透明占位带：高度保持 --ui-header-height（胶囊 48px + 上下 8px），docs.vue 据此上提侧栏；外侧留白可穿透点击
+  root: "lg:border-b-0 lg:bg-none lg:backdrop-blur-none lg:backdrop-saturate-100 lg:pointer-events-none lg:py-2",
   container: [
     "lg:pointer-events-auto lg:h-12 lg:w-auto lg:max-w-none lg:rounded-full lg:border lg:border-default lg:p-2 lg:shadow-lg lg:shadow-black/5",
     "lg:bg-default/40 lg:bg-[radial-gradient(transparent_1px,var(--ui-bg)_1px)] lg:bg-size-[4px_4px] lg:backdrop-blur-[6px] lg:backdrop-saturate-50",
-    "lg:ms-(--app-header-left,16px) lg:me-(--app-header-right,16px)",
-    boundsSettled.value ? "" : "lg:transition-[margin] lg:duration-300",
+    capsuleBounds.value,
   ].join(" "),
-  left: "flex-0!",
-  center: "flex-1 min-w-0",
+  left: "lg:flex-none",
+  center: "@container min-w-0 flex-1",
   right: "lg:flex-none",
 }));
 </script>
@@ -92,7 +89,8 @@ const headerUi = computed(() => ({
     -->
     <template #top>
       <div
-        class="pointer-events-none absolute inset-0 lg:inset-y-2 lg:right-(--app-header-right,16px) lg:left-(--app-header-left,16px) lg:overflow-hidden lg:rounded-full"
+        class="pointer-events-none absolute inset-0 lg:inset-y-2 lg:z-10 lg:overflow-hidden lg:rounded-full"
+        :class="capsuleBounds"
       >
         <AppReadingProgress />
       </div>

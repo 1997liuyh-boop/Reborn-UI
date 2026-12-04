@@ -32,12 +32,24 @@ npx reborn-ui@latest add <组件名称>
 - 将组件写入到 `components.json` 里配置的组件目录
 - 自动安装组件需要的依赖
 
+### 写入 Agent Skill
+
+```bash
+npx reborn-ui@latest skill
+```
+
+把 Reborn UI 的 agent skill（选型规则、写码约定、组件与行为索引）写入项目的 `.agents/skills/reborn-ui/`，供 AI 编码助手读取。
+
+- `--dir <path>`：存放 skill 的目录，Claude Code 用 `--dir .claude/skills`
+- `--overwrite`：覆盖已存在且内容不同的文件
+
 # reborn-ui (CLI)
 
 通过 `npx reborn-ui@latest` 使用：
 
 - `npx reborn-ui@latest init`：初始化项目（生成 `components.json`、安装依赖、写入 cn 工具、配置 Tailwind、写 CSS 变量）
 - `npx reborn-ui@latest add <组件名>`：按 `components.json` 将组件复制到项目中并安装缺失依赖
+- `npx reborn-ui@latest skill`：把 agent skill 写入项目（默认 `.agents/skills/reborn-ui/`）
 
 内部（维护者）：
 

@@ -1,12 +1,14 @@
 <script setup lang="ts">
 import { tv } from "tailwind-variants";
-import { computed, onBeforeUnmount, onScopeDispose, reactive, shallowRef, toRaw, watch } from "vue";
+import { computed, nextTick, onBeforeUnmount, onScopeDispose, reactive, shallowRef, toRaw, watch } from "vue";
 import RebornButton from "~/components/reborn/ui/reborn-button/RebornButton.vue";
 import RebornDrawer from "~/components/reborn/ui/reborn-drawer/RebornDrawer.vue";
 import RebornForm from "~/components/reborn/ui/reborn-form/RebornForm.vue";
 import RebornFormItem from "~/components/reborn/ui/reborn-form/RebornFormItem.vue";
 import RebornPopover from "~/components/reborn/ui/reborn-popover/RebornPopover.vue";
 import RebornTooltip from "~/components/reborn/ui/reborn-tooltip/RebornTooltip.vue";
+import { useAgentTarget } from "~/composables/useAgentTarget";
+import { createPlaygroundAgent } from "./play-ground.agent";
 import config from "./play-ground.config";
 import { claimDrawer, releaseDrawer } from "./play-ground.drawer";
 import PlaygroundField from "./PlaygroundField.vue";
@@ -262,6 +264,31 @@ const activeCode = computed(() => {
 
     parts.push("/>");
     return parts.join("\n");
+});
+
+/* ── 代理桥 ────────────────────────────────────────────────── */
+
+// 把演练场登记给 AI 代理：它能读到参数清单与当前值，并通过 set_params / reset 直接改，效果与在抽屉里操作相同
+useAgentTarget({
+    id: () => `playground:${props.componentName}`,
+    kind: "playground",
+    label: () => `${props.title}（${props.componentName}）`,
+    enabled: () => props.controls.length > 0,
+    ...createPlaygroundAgent({
+        componentName: () => props.componentName,
+        controls: () => props.controls,
+        isHidden: key => !!visibilityMap[key],
+        model: () => model.value,
+        apply: (patch) => {
+            model.value = { ...model.value, ...patch };
+            return nextTick();
+        },
+        reset: () => {
+            resetModel();
+            return nextTick();
+        },
+        code: () => activeCode.value,
+    }),
 });
 
 const ui = computed(() => tv(config)({ surface: props.surface }));

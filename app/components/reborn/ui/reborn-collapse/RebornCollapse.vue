@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import type { ClassValue } from 'tailwind-variants'
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onBeforeUpdate, readonly, shallowRef, useTemplateRef, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, readonly, shallowRef, useTemplateRef, watch } from 'vue'
 import { motionPresets, runMotion, stopMotion } from '@/lib/motion'
 import { tv } from '@/lib/tv'
 import { cn } from '@/lib/utils'
+import { useBooleanModel } from '~/composables/useControlledModel'
 import { useLayoutAnimationRegistration } from '~/composables/useLayoutAnimation'
 import theme from './reborn-collapse.config'
 
@@ -31,33 +32,10 @@ const emit = defineEmits<{
     (e: 'update:modelValue', value: boolean): void
     (e: 'toggle', value: boolean): void
 }>()
-const collapseModel = defineModel<boolean>({ default: undefined })
-/**
- * 受控判断要区分「未传」与「显式传了 undefined / null」：前者由组件自己记住开合，后者按收起渲染。
- * useModel 只看值、分不出这两种情况，所以读原始 vnode.props 的键（模板写法保留连字符键，两种都认）。
- * 只在更新前同步一个布尔值，键集合没变时 controlled 不变，collapse 也不跟着重算
- */
-const instance = getCurrentInstance()!
-function hasModelProp() {
-    const raw = instance.vnode.props
-    return !!raw && (Object.hasOwn(raw, 'modelValue') || Object.hasOwn(raw, 'model-value'))
-}
-const controlled = shallowRef(hasModelProp())
-onBeforeUpdate(() => { controlled.value = hasModelProp() })
-const localCollapse = shallowRef(false)
-const collapse = computed({
-    get: () => controlled.value ? !!instance.props.modelValue : localCollapse.value,
-    set: (value: boolean) => {
-        // 受控分支绕过了 useModel 的同值短路，自己比较：已是目标状态时不再派发 update:modelValue
-        if (controlled.value) {
-            if (!!instance.props.modelValue !== value) emit('update:modelValue', value)
-        }
-        else {
-            localCollapse.value = value
-            collapseModel.value = value
-        }
-    }
-})
+/** 展开状态（v-model）；这里只声明属性与 update:modelValue，读写交给 useBooleanModel */
+defineModel<boolean>({ default: undefined })
+/** 未传时由组件自己记住开合、默认收起；显式 undefined / null 算受控，按收起渲染 */
+const collapse = useBooleanModel('modelValue')
 
 const isAnimating = shallowRef(false)
 const unregisterLayoutAnimation = useLayoutAnimationRegistration(readonly(isAnimating))
@@ -109,8 +87,9 @@ watch([collapse, () => props.absolute, () => props.position], async () => {
     isAnimating.value = false
 })
 
-function show() { collapse.value = true }
-function hide() { collapse.value = false }
+// 受控写入每次都会派发，这里自己比较：已处于目标状态时不再派发 update:modelValue
+function show() { if (!collapse.value) collapse.value = true }
+function hide() { if (collapse.value) collapse.value = false }
 
 function toggle() {
     if (props.disabled) return

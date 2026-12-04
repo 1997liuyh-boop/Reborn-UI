@@ -192,7 +192,7 @@ useFloatingDismiss({
   },
 });
 // 所在弹窗或抽屉关闭时一并收起：气泡卡片不响应 Esc，按 Esc 关掉不销毁内容的弹窗后它会留在页面上
-useFloatingHost({ open: () => open.value, onHidden: () => { open.value = false; } });
+useFloatingHost({ open: () => open.value, onHidden: () => { open.value = false; }, onHostHidden: dismissPagePopover });
 
 /** 解析后的方位：placement 优先，未传时回落到旧的 content 对象，都没有则在下方居中 */
 const placementInfo = computed(() => {

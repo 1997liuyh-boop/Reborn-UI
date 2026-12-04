@@ -341,3 +341,4 @@ await delayedDialog.open();
 - `destroy-on-close=false`（默认）时首开后内容 DOM 常驻，重开即复用；开启后每次关闭都会销毁内容。
 - **关闭时一并收起内部浮层**。面板里展开着的下拉类组件（Select、Cascader、DatePicker、TimePicker、TreeSelect、Dropdown）、Popover / Popconfirm / ColorPicker 与 Tooltip 会在弹窗开始关闭的同时收起；内容常驻时它们不会再留在页面上，重开弹窗也是收起状态。
 - 打开时焦点移入面板，关闭后归还给打开前的焦点元素（例如 trigger 按钮）。
+- **打开期间 Tab 圈在面板内**。在最后一个可聚焦元素上按 Tab 回到第一个，Shift + Tab 反向；面板里没有可聚焦元素时焦点留在面板上。只有弹层栈最上面那一层接管，嵌套时下层不抢焦点；`modal=false` 且 `modal-penetrable` 为真时背后页面本就可以操作，不圈。焦点在正文里传送到 body 的下拉、气泡卡片里时也不接管，从那里按 Tab 仍可能走到页面上。默认的关闭图标不是按钮，不在 Tab 顺序里，键盘关闭用 `Esc`。

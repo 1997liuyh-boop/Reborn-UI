@@ -1,3 +1,4 @@
+import type { Buffer } from "node:buffer";
 import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
@@ -34,7 +35,7 @@ interface SnapshotComponent {
 }
 
 const manifestFile = "manifest.json";
-const snapshotEntries = ["index.json", "components", "schema", "report.json", "design-patterns.json", "README.md"];
+const snapshotEntries = ["index.json", "components", "behaviors.json", "schema", "report.json", "design-patterns.json", "README.md"];
 
 export function sha256(data: string | Buffer) {
   return createHash("sha256").update(data).digest("hex");

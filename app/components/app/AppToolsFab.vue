@@ -71,9 +71,9 @@ const GAP = { top: 80, right: 80, bottom: 80, left: 80 };
   >
     <template #trigger="{ isActive }">
       <span class="pixel-btn-wrap">
-        <span class="pixel-shadow" />
+        <span v-if="!isActive" class="pixel-shadow" />
         <span
-          class="pixel-glass size-12"
+          class="pixel-glass bg-gray-1 size-12"
           role="button"
           tabindex="0"
           :aria-expanded="isActive"
@@ -98,7 +98,7 @@ const GAP = { top: 80, right: 80, bottom: 80, left: 80 };
     <span class="pixel-btn-wrap">
       <AppThemePicker placement="top">
         <template #trigger="{ open: pickerOpen }">
-          <button type="button" class="pixel-glass size-10" :class="{ 'is-on': pickerOpen }" aria-label="切换主题颜色">
+          <button type="button" class="pixel-glass bg-gray-1 size-10" :class="{ 'is-on': pickerOpen }" aria-label="切换主题颜色">
             <Icon name="lucide:palette" class="size-4.5" />
           </button>
         </template>
@@ -108,7 +108,7 @@ const GAP = { top: 80, right: 80, bottom: 80, left: 80 };
 
     <span class="pixel-btn-wrap">
       <button
-        type="button" class="pixel-glass size-10" :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
+        type="button" class="pixel-glass bg-gray-1 size-10" :aria-label="isDark ? '切换到浅色模式' : '切换到深色模式'"
         @click="onToggleColorMode"
       >
         <Icon :name="isDark ? 'lucide:moon' : 'lucide:sun'" class="size-4.5" />
@@ -118,7 +118,7 @@ const GAP = { top: 80, right: 80, bottom: 80, left: 80 };
 
     <span v-if="props.githubUrl" class="pixel-btn-wrap">
       <a
-        :href="props.githubUrl" target="_blank" rel="noopener" class="pixel-glass size-10" aria-label="GitHub"
+        :href="props.githubUrl" target="_blank" rel="noopener" class="pixel-glass bg-gray-1 size-10" aria-label="GitHub"
         @click="open = false"
       >
         <Icon name="simple-icons:github" class="size-4.5" />

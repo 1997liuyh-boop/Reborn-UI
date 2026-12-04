@@ -25,6 +25,11 @@ export interface FloatingHostOptions {
   open: () => boolean;
   /** 所在容器关闭时调用，由浮层收起自己 */
   onHidden: () => void;
+  /**
+   * 所在容器关闭时无条件调用，不看浮层是否展开。
+   * 用来取消还没到点的延时打开：悬停后延时未到就按 Esc 关掉弹窗，不取消的话到点后提示会出现在已关闭的弹窗上
+   */
+  onHostHidden?: () => void;
 }
 
 /** 浮层侧调用：所在容器关闭时收起浮层；不在任何宿主内时什么也不做 */
@@ -32,6 +37,8 @@ export function useFloatingHost(options: FloatingHostOptions) {
   const hostVisible = inject(FLOATING_HOST_KEY, null);
   if (!hostVisible) return;
   watch(hostVisible, (visible) => {
-    if (!visible && options.open()) options.onHidden();
+    if (visible) return;
+    options.onHostHidden?.();
+    if (options.open()) options.onHidden();
   });
 }

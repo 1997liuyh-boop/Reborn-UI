@@ -56,7 +56,7 @@ export default defineAppConfig({
      */
     pageAside: {
       slots: {
-        root: "lg:top-0 lg:min-h-screen lg:max-h-screen 2xl:pr-5",
+        root: "lg:top-0 lg:min-h-dvh lg:max-h-dvh 2xl:pr-5",
       },
     },
   },

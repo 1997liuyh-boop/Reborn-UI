@@ -1,5 +1,6 @@
 import type { ComputedRef, InjectionKey } from 'vue'
-import { computed, getCurrentInstance, inject, onBeforeUpdate, onMounted, onUnmounted, readonly, shallowRef, watch } from 'vue'
+import { computed, getCurrentInstance, inject, onMounted, onUnmounted, readonly, shallowRef, watch } from 'vue'
+import { useRawProp } from './useRawProp'
 
 /**
  * 表单校验错误结构
@@ -127,6 +128,8 @@ export function useFieldGroup() {
       const next = new Set(fields.value)
       next.delete(field.prop)
       fields.value = next
+      // 字段已无人使用，旧错误一并清掉：否则它不再显示，却仍让整表校验不通过
+      removeError(field.prop)
     }
   }
 
@@ -417,18 +420,10 @@ export function useFormInject(props: any = {}) {
   const formItem = injectFormItemContext()
 
   /**
-   * 使用方是否在控件上显式写了 size（如 <RebornSwitch size="lg">）。
-   * props.size 带着各组件自己的默认值，分不出「显式传入」和「默认值」，只能看原始 vnode 上有没有传。
-   * vnode 不是响应式的：父级增删 size 属性时，props 的键变化会让控件更新，在 onBeforeUpdate 里同步一次
+   * 使用方在控件上显式写的 size（如 <RebornSwitch size="lg">），未写或写了空值时为 null / undefined。
+   * props.size 带着各组件自己的默认值，分不出「显式传入」和「默认值」，只能读调用方传入的原始值
    */
-  const instance = getCurrentInstance()
-  const readExplicitSize = () => instance?.vnode.props?.size != null
-  const hasExplicitSize = shallowRef(readExplicitSize())
-  if (instance) {
-    onBeforeUpdate(() => {
-      hasExplicitSize.value = readExplicitSize()
-    })
-  }
+  const { value: explicitSize } = useRawProp('size')
 
   /**
    * 组件尺寸：显式传入的 size > Form > 自身默认值（与 Element Plus、UniApp 端一致）。
@@ -437,7 +432,7 @@ export function useFormInject(props: any = {}) {
    * 读它会在「FormItem 不在表单内」或「表单 size 为空字符串」时把控件强制缩成 sm
    */
   const size = computed(() => {
-    if (hasExplicitSize.value) return props.size
+    if (explicitSize.value != null) return props.size
     return form?.props?.size || props.size
   })
 

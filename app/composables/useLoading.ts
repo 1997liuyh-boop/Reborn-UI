@@ -1,7 +1,7 @@
 import type { ClassValue } from 'tailwind-variants';
 import type { Component } from 'vue';
 import type { LoadingTypes } from '~/components/reborn/ui/reborn-loading/reborn-loading.config';
-import { createApp, defineComponent, effectScope, h, ref, shallowRef } from 'vue';
+import { createApp, defineComponent, effectScope, h, shallowRef } from 'vue';
 import { LOADING_MASK_DURATION } from '~/components/reborn/ui/reborn-loading/reborn-loading-mask.config';
 import RebornLoadingMask from '~/components/reborn/ui/reborn-loading/RebornLoadingMask.vue';
 import { cn } from '~/lib/utils';
@@ -21,7 +21,7 @@ export type LoadingType = (typeof LoadingTypes)[number];
 /** 加载遮罩配置选项 */
 export interface LoadingOptions {
   /** 目标容器：CSS 选择器或 DOM 元素；未指定时默认全屏 */
-  target?: string | HTMLElement;
+  target?: string | HTMLElement | null;
   /** 遮罩挂载到 body（fixed 定位覆盖目标矩形），用于目标存在 overflow 裁切 / transform 的场景 */
   body?: boolean;
   /** 全屏遮罩（挂载 body、fixed 铺满视口）；未指定 target 时默认为 true */
@@ -115,12 +115,52 @@ const noopHandle: LoadingHandle = {
 };
 
 /**
+ * 宿主行内样式的占用登记：同一宿主上可能叠着多个局部遮罩（两个并行请求、v-loading 加 showLoading），
+ * 第一个改样式并记下原值，最后一个离开时才还原。各记各的会在先开的先关时把后一个的样式一并还原掉，
+ * 后一个关闭时又把宿主「还原」成 overflow: hidden，从此不能滚动
+ */
+interface HostStyleHold {
+  count: number;
+  original: string;
+}
+const positionHolds = new WeakMap<HTMLElement, HostStyleHold>();
+const overflowHolds = new WeakMap<HTMLElement, HostStyleHold>();
+
+/** 占用宿主的一项行内样式，返回只生效一次的释放函数 */
+function holdHostStyle(holds: WeakMap<HTMLElement, HostStyleHold>, host: HTMLElement, property: 'position' | 'overflow', value: string) {
+  let hold = holds.get(host);
+  if (!hold) {
+    hold = { count: 0, original: host.style[property] };
+    holds.set(host, hold);
+    host.style[property] = value;
+  }
+  const current = hold;
+  current.count++;
+  let released = false;
+  return () => {
+    if (released) return;
+    released = true;
+    if (--current.count > 0) return;
+    host.style[property] = current.original;
+    holds.delete(host);
+  };
+}
+
+/** 传了 target 却是 null（模板引用还没挂载、元素已被 v-if 移除）：不创建遮罩，免得悄悄盖住整页 */
+function isMissingTarget(options: LoadingOptions) {
+  if (options.target !== null || options.fullscreen) return false;
+  console.warn('[showLoading] target 为 null，未创建遮罩；元素挂载后再调用，需要全屏遮罩时不要传 target');
+  return true;
+}
+
+/**
  * 创建一个加载遮罩实例（指令与 hook 共享的底层核心）
  * 创建即显示；关闭 / 销毁请通过返回句柄操作
  */
 export function createLoading(options: LoadingOptions = {}): LoadingHandle {
   // SSR 安全：服务端不做任何 DOM 操作
   if (typeof document === 'undefined') return { ...noopHandle };
+  if (isMissingTarget(options)) return { ...noopHandle };
 
   // 未指定 target 时默认全屏（与 Element Plus 语义一致）
   const fullscreen = options.fullscreen ?? !options.target;
@@ -155,13 +195,10 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
   }
 
   // 定位修复：局部遮罩要求宿主为定位元素，static 时临时加 relative（记录原内联值，销毁时还原）
+  // 宿主已被另一个遮罩改成 relative 时也要登记占用，否则先开的那个关闭后宿主回到 static，这个遮罩会跑位
   let restorePosition: (() => void) | null = null;
-  if (!useFixed && getComputedStyle(target).position === 'static') {
-    const originalPosition = target.style.position;
-    target.style.position = 'relative';
-    restorePosition = () => {
-      target.style.position = originalPosition;
-    };
+  if (!useFixed && (positionHolds.has(target) || getComputedStyle(target).position === 'static')) {
+    restorePosition = holdHostStyle(positionHolds, target, 'position', 'relative');
   }
 
   // ---- 滚动容器覆盖 ----
@@ -169,8 +206,9 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
   // 若改用 scroll 事件 + translate 跟随，事件回调相对合成器滚动是异步的，快速滚动会闪出未遮挡内容
   // ✅ 修复：遮罩直接铺满整个滚动内容（scrollWidth × scrollHeight），天然无滞后；
   // 图标区用 sticky 钉在可视区域（reborn-loading-mask.config 的 viewport 槽），由合成器同步定位
-  const coverStyle = ref<Record<string, string> | undefined>();
-  const viewportStyle = ref<Record<string, string> | undefined>();
+  // 三份状态都只整体替换，用 shallowRef：measure 挂在 scroll 上，不必每次赋值都做深层代理
+  const coverStyle = shallowRef<Record<string, string> | undefined>();
+  const viewportStyle = shallowRef<Record<string, string> | undefined>();
   let remeasure: (() => void) | null = null;
   let stopMeasure: (() => void) | null = null;
   if (!useFixed) {
@@ -218,11 +256,7 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
     if (fullscreen) {
       scrollLock.acquire();
     } else if (!restoreOverflow) {
-      const originalOverflow = target.style.overflow;
-      target.style.overflow = 'hidden';
-      restoreOverflow = () => {
-        target.style.overflow = originalOverflow;
-      };
+      restoreOverflow = holdHostStyle(overflowHolds, target, 'overflow', 'hidden');
     }
   };
 
@@ -246,7 +280,7 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
   // ---- 响应式渲染 ----
   const defaultZIndex = options.zIndex ?? (fullscreen ? 3000 : 2000);
   const visible = shallowRef(true);
-  const maskProps = ref<MaskVisualProps>({
+  const maskProps = shallowRef<MaskVisualProps>({
     text: options.text,
     type: options.type,
     color: options.color,
@@ -295,7 +329,7 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
   applyLock();
 
   /** 立即销毁：卸载 Vue 实例、移除容器、还原宿主样式、释放滚动锁 */
-  const destroy = () => {
+  function destroy() {
     if (destroyed) return;
     destroyed = true;
     if (fallbackTimer) clearTimeout(fallbackTimer);
@@ -305,7 +339,7 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
     container.remove();
     restorePosition?.();
     releaseLock();
-  };
+  }
 
   /** 切换显隐（不销毁实例）：显示走淡入，隐藏走淡出并延迟释放锁 */
   const setVisible = (v: boolean) => {
@@ -331,9 +365,10 @@ export function createLoading(options: LoadingOptions = {}): LoadingHandle {
 
   /** 关闭：淡出过渡结束后彻底销毁 */
   const close = () => {
-    if (destroyed) return;
+    // 已在淡出：等过渡结束销毁即可，重复关闭不截断过渡、不提前释放滚动锁
+    if (destroyed || pendingDestroy) return;
     if (!visible.value) {
-      // 已处于隐藏态（或淡出中）：直接销毁
+      // 被指令隐藏着：没有过渡可等，直接销毁
       destroy();
       return;
     }
@@ -419,6 +454,8 @@ function toInstance(handle: LoadingHandle): LoadingInstance {
 export function showLoading(options: LoadingOptions = {}): LoadingInstance {
   // SSR 安全：服务端返回空实现
   if (typeof document === 'undefined') return toInstance({ ...noopHandle });
+  // target 为 null 时 createLoading 会告警并返回空实现；不能走下面的全屏分支去占用单例
+  if (options.target === null && !options.fullscreen) return toInstance(createLoading(options));
 
   const fullscreen = options.fullscreen ?? !options.target;
 
