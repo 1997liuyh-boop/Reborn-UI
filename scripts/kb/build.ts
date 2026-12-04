@@ -9,9 +9,11 @@ import type { KnowledgeIndex } from "./schema.js";
 import fs from "node:fs";
 import path from "node:path";
 import { zodToJsonSchema } from "zod-to-json-schema";
+import { BEHAVIORS_JSON, buildBehaviors, findBehaviorProblems, serializeBehaviors } from "./behaviors.js";
 import { loadDesignRules } from "./design-patterns.js";
 import { buildComponent } from "./merge.js";
 import { componentSchema } from "./schema.js";
+import { writeSkillReferences } from "./skill.js";
 import { KNOWLEDGE_DIR, listComponentIds } from "./sources.js";
 
 function writeJson(absPath: string, data: unknown) {
@@ -133,6 +135,17 @@ async function main() {
       ...(designLint.length ? { designLint } : {}),
     };
     writeJsonStable(path.join(KNOWLEDGE_DIR, "index.json"), index);
+
+    // 行为清单（生成物不入库）与随仓库分发的 skill 参考文件（入库）；后者要读刚写好的 index.json
+    const behaviors = buildBehaviors();
+    const behaviorProblems = findBehaviorProblems(behaviors);
+    if (behaviorProblems.length) {
+      for (const problem of behaviorProblems) console.error(`✗ ${problem}`);
+      process.exit(1);
+    }
+    fs.writeFileSync(BEHAVIORS_JSON, serializeBehaviors(behaviors), "utf8");
+    const skillChanged = writeSkillReferences();
+    console.log(`行为清单已生成：${behaviors.length} 项${skillChanged.length ? `；skill 参考文件有更新，记得提交：${skillChanged.join("、")}` : ""}`);
 
     // 覆盖率报告
     const okCount = reports.filter(

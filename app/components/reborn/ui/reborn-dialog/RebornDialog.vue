@@ -3,6 +3,8 @@ import type { ButtonProps } from "../reborn-button/RebornButton.vue";
 import { computed, nextTick, onBeforeUnmount, shallowRef, useId, useTemplateRef, watch } from "vue";
 import { runMotion, stopMotion } from "@/lib/motion";
 import { provideFloatingHost } from "~/composables/useFloatingHost";
+import { useFocusTrap } from "~/composables/useFocusTrap";
+import { useGlobalScrollLock } from "~/composables/useGlobalScrollLock";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornButton from "../reborn-button/RebornButton.vue";
@@ -237,12 +239,17 @@ let closeTimer: ReturnType<typeof setTimeout> | null = null;
 let bodyLockTimer: ReturnType<typeof setTimeout> | null = null;
 let openFrame = 0;
 let openRevision = 0;
-const initialPaddingState = { right: "", overflow: "" };
 
 const mergedOpen = computed(() => Boolean(model.value));
 
 /** 遮罩穿透仅在 modal=false 时生效 */
 const penetrable = computed(() => !props.modal && props.modalPenetrable);
+
+/**
+ * Tab 圈在面板内。可穿透时背后页面本就可以操作，不圈；
+ * 打开后的聚焦与关闭后的归还沿用下方的 onOpened / onClosed，这里只接管 Tab
+ */
+const focusTrap = useFocusTrap({ container: panelRef, enabled: () => !penetrable.value });
 
 /**
  * Teleport 实际目标：appendToBody 强制 body，否则取 appendTo（默认 body）。
@@ -641,12 +648,25 @@ function onClosed() {
   emit("closed");
 }
 
+/**
+ * 焦点是否在面板外的别处。正文里的下拉、气泡卡片把面板传送到了 body，焦点在它们里面时 Tab 交还给它们自己，
+ * 否则气泡里的两个输入框之间都无法 Tab。入场动画期间焦点还停在打开前的元素上，不算在内
+ */
+function isFocusInOtherLayer() {
+  const focused = document.activeElement;
+  return !!focused && focused !== document.body && focused !== previousFocus.value && !panelRef.value?.contains(focused);
+}
+
 function onKeydown(event: KeyboardEvent) {
-  // 嵌套时每个可见实例都在 document 上监听，只让最上层响应，避免一次 ESC 关掉整串弹窗
-  if (event.key !== "Escape" || !visible.value || !isTopOverlay(overlayId)) {
+  // 嵌套时每个可见实例都在 document 上监听，只让最上层响应，避免一次 ESC 关掉整串弹窗、下层弹窗抢走上层的 Tab
+  if (!visible.value || !isTopOverlay(overlayId)) {
     return;
   }
-  if (props.closeOnPressEscape) {
+  if (event.key === "Tab") {
+    if (!isFocusInOtherLayer()) focusTrap.handleTab(event);
+    return;
+  }
+  if (event.key === "Escape" && props.closeOnPressEscape) {
     event.stopImmediatePropagation();
     requestClose();
   }
@@ -763,62 +783,11 @@ watch(
   { immediate: true },
 );
 
-/** 本实例是否持有滚动锁计数（防止未加锁实例误减别的对话框的计数） */
-let hasScrollLock = false;
-
-/** 获取一份滚动锁：首个持有者写入样式，其余仅累加计数 */
-function acquireScrollLock() {
-  if (typeof document === "undefined" || hasScrollLock) {
-    return;
-  }
-
-  const body = document.body;
-  const html = document.documentElement;
-
-  if (!body.hasAttribute("data-scroll-locked")) {
-    const scrollbarWidth = window.innerWidth - html.clientWidth;
-    initialPaddingState.right = body.style.paddingRight;
-    initialPaddingState.overflow = body.style.overflow;
-    // 不锁定 html.style.overflow，避免破坏 Nuxt 中 position: sticky 的侧边栏布局
-
-    if (scrollbarWidth > 0) {
-      const computedPadding = window.getComputedStyle(body).paddingRight;
-      const currentPadding = Number.parseFloat(computedPadding) || 0;
-      body.style.paddingRight = `${currentPadding + scrollbarWidth}px`;
-      body.style.setProperty("--reborn-scrollbar-width", `${scrollbarWidth}px`);
-    }
-    body.style.overflow = "hidden";
-    body.setAttribute("data-scroll-locked", "1");
-  } else {
-    const lockCount = Number.parseInt(body.getAttribute("data-scroll-locked") || "1", 10);
-    body.setAttribute("data-scroll-locked", `${lockCount + 1}`);
-  }
-
-  hasScrollLock = true;
-}
-
-/** 归还本实例持有的滚动锁：计数归零时恢复样式 */
-function releaseScrollLock() {
-  if (typeof document === "undefined" || !hasScrollLock) {
-    return;
-  }
-
-  hasScrollLock = false;
-  const body = document.body;
-  if (!body.hasAttribute("data-scroll-locked")) {
-    return;
-  }
-
-  const lockCount = Number.parseInt(body.getAttribute("data-scroll-locked") || "1", 10) - 1;
-  if (lockCount <= 0) {
-    body.style.paddingRight = initialPaddingState.right;
-    body.style.overflow = initialPaddingState.overflow;
-    body.style.removeProperty("--reborn-scrollbar-width");
-    body.removeAttribute("data-scroll-locked");
-  } else {
-    body.setAttribute("data-scroll-locked", `${lockCount}`);
-  }
-}
+/**
+ * 页面滚动锁：与 Drawer、Overlay、加载遮罩共用同一个计数，谁先关都不会把别人的锁解开。
+ * 它锁的是页面实际的滚动元素、用浏览器原生的滚动条占位，不给 body 加 overflow 与右内边距
+ */
+const scrollLock = useGlobalScrollLock();
 
 watch(
   () => active.value && props.lockScroll,
@@ -833,18 +802,18 @@ watch(
     }
 
     if (locked) {
-      acquireScrollLock();
+      scrollLock.acquire();
       return;
     }
 
-    if (!hasScrollLock) {
+    if (!scrollLock.isHolding()) {
       return;
     }
 
     // 延迟释放：让相邻弹窗切换时不至于闪动滚动条
     bodyLockTimer = setTimeout(() => {
       bodyLockTimer = null;
-      releaseScrollLock();
+      scrollLock.release();
     }, 200);
   },
   { immediate: true },
@@ -882,7 +851,7 @@ onBeforeUnmount(() => {
   if (typeof document !== "undefined") {
     document.removeEventListener("keydown", onKeydown);
     // 无论锁在持有中还是等待延迟释放，卸载时都立即归还，避免计数泄漏
-    releaseScrollLock();
+    scrollLock.release();
   }
 });
 

@@ -11,10 +11,9 @@ import { initTheme as readSystemTheme } from '../lib/device'
 const isDark = shallowRef(false)
 let initialized = false
 
-/** 写入存储，并在 H5 同步 <html> 上的 dark 类 */
+/** 在 H5 同步 <html> 上的 dark 类，并写入存储 */
 function updateTheme() {
   const value = isDark.value
-  uni.setStorageSync('darkMode', value)
 
   // #ifdef H5
   if (value) {
@@ -24,6 +23,10 @@ function updateTheme() {
     document.documentElement.classList.remove('dark')
   }
   // #endif
+
+  // 存储写不进去（配额已满、隐私模式）时界面照常切换，只是下次进入不记得
+  try { uni.setStorageSync('darkMode', value) }
+  catch {}
 }
 
 /**
@@ -33,13 +36,14 @@ function updateTheme() {
  */
 function initTheme() {
   const saved = uni.getStorageSync('darkMode')
-  if (saved === '') {
+  // 只认本模块写下的布尔值：使用方自己存的同名记录（如 'light'）不当作主题，也不覆盖它
+  if (typeof saved !== 'boolean') {
     // 低版本基础库没有 getAppBaseInfo 等接口时读不到宿主主题，按浅色处理
     try { isDark.value = readSystemTheme() === 'dark' }
     catch { isDark.value = false }
     return
   }
-  isDark.value = !!saved
+  isDark.value = saved
   updateTheme()
 }
 

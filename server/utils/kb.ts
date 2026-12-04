@@ -1,4 +1,6 @@
+import type { KbBehavior } from "~~/packages/mcp/src/behaviors";
 import type { KbComponent, KbIndexEntry } from "~~/packages/mcp/src/kb";
+import { parseBehaviors } from "~~/packages/mcp/src/behaviors";
 
 /** 索引条目：knowledge/index.json 的字段加站内文档路由 */
 export type KbEntry = KbIndexEntry & { docPath: string | null };
@@ -21,6 +23,14 @@ export function loadKbIndex(): Promise<KbEntry[]> {
     .getItem<KbEntry[]>("index.json")
     .then((entries) => entries ?? []);
   return indexPromise;
+}
+
+let behaviorsPromise: Promise<KbBehavior[]> | null = null;
+
+/** 行为清单；只读一次 */
+export function loadKbBehaviors(): Promise<KbBehavior[]> {
+  behaviorsPromise ??= useStorage(KB_STORAGE).getItem("behaviors.json").then(parseBehaviors);
+  return behaviorsPromise;
 }
 
 /** 按 id 读完整组件条目，不存在返回 null */

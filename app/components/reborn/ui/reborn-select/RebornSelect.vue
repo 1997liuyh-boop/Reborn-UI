@@ -5,6 +5,9 @@ import type { SelectTriggerProps } from "../reborn-select-trigger/RebornSelectTr
 import type { selectColors, SelectFieldUI, selectSizes, selectVariants } from "./reborn-select.config";
 import { computed, nextTick, shallowRef, useTemplateRef, watch } from "vue";
 import { useFormInject } from "~/composables/useFieldGroup";
+import { useScrollIntoContainer } from "~/composables/useScrollIntoContainer";
+import { useTriggerKeydown } from "~/composables/useTriggerKeydown";
+import { useVirtualList } from "~/composables/useVirtualList";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornBadge from "../reborn-badge/RebornBadge.vue";
@@ -377,28 +380,17 @@ const filteredOptions = computed(() => {
 
 /* ---------------- 虚拟滚动 ---------------- */
 
-/** 列表容器当前的滚动距离，虚拟模式下由 scroll 事件驱动窗口位移 */
-const scrollTop = shallowRef(0);
-/** 列表容器的可视高度，展开后实测；拿不到时退回 max-h-60 的 240px */
-const viewportHeight = shallowRef(240);
-
-/** 虚拟列表的占位总高度：数据量 × 单项步长，撑出真实滚动条 */
-const virtualTotalHeight = computed(() => filteredOptions.value.length * props.virtualItemHeight);
-
 /**
- * 当前应当渲染的选项区间 [start, end)。
- * 上下各多留 virtualBuffer 项，快速拖动滚动条时才不会先看到一片空白再补齐。
+ * 虚拟窗口：步长即 virtualItemHeight（已含 4px 行距），可视高度展开后实测，实测前按 max-h-60 的 240px 算。
+ * 非虚拟模式下区间覆盖全部选项、偏移为 0。
  */
-const virtualRange = computed(() => {
-  const total = filteredOptions.value.length;
-  if (!props.virtual) return { start: 0, end: total };
-
-  const h = props.virtualItemHeight;
-  const buffer = props.virtualBuffer;
-  const start = Math.max(0, Math.floor(scrollTop.value / h) - buffer);
-  const visibleCount = Math.ceil(viewportHeight.value / h) + buffer * 2;
-  return { start, end: Math.min(total, start + visibleCount) };
+const virtualList = useVirtualList({
+  count: () => filteredOptions.value.length,
+  itemHeight: () => props.virtualItemHeight,
+  buffer: () => props.virtualBuffer,
+  enabled: () => props.virtual,
 });
+const { range: virtualRange, offset: virtualOffset, totalHeight: virtualTotalHeight } = virtualList;
 
 /**
  * 非虚拟模式下的行 key：值是原始类型时带上类型前缀（避免 1 与 "1"、true 与 "true" 撞 key），
@@ -441,15 +433,6 @@ const renderRows = computed(() => {
     selected: selected.has(option.value),
   }));
 });
-
-/** 可视窗口相对占位层的偏移量：始终对齐到整项，避免半项抖动 */
-const virtualOffset = computed(() => virtualRange.value.start * props.virtualItemHeight);
-
-/** 重新实测列表容器高度，展开动画结束、以及每次滚动时都要校准一次 */
-function measureViewport() {
-  const h = listRef.value?.clientHeight;
-  if (h) viewportHeight.value = h;
-}
 
 /** 空列表兜底文案：搜索无结果与本来就没有数据是两种语义 */
 const emptyText = computed(() =>
@@ -627,7 +610,7 @@ function removeTag(value: any, e: Event) {
 watch(isOpen, async (visible) => {
   emit("visible-change", visible);
   // 收起时把虚拟窗口归零，下次展开由 scrollToActive 重新定位（必须在 allowSearch 的早退之前）
-  if (!visible && props.virtual) scrollTop.value = 0;
+  if (!visible && props.virtual) virtualList.reset();
   if (!props.allowSearch) return;
 
   if (visible) {
@@ -647,19 +630,13 @@ function onSearchInput(e: Event) {
   searchValue.value = value;
   highlightIndex.value = filteredOptions.value.length ? 0 : -1;
   // 列表已换了一批数据，虚拟窗口必须回到顶部，否则滚动位置停在旧数据的偏移上
-  if (props.virtual) {
-    scrollTop.value = 0;
-    if (listRef.value) listRef.value.scrollTop = 0;
-  }
+  if (props.virtual) virtualList.reset(listRef.value);
   emit("search", value);
 }
 
 /** 下拉列表滚动。虚拟模式下先更新窗口位置，再把原生事件原样透出，调用方可据此做无限滚动 / 懒加载 */
 function onDropdownScroll(e: Event) {
-  if (props.virtual) {
-    scrollTop.value = (e.target as HTMLElement).scrollTop;
-    measureViewport();
-  }
+  if (props.virtual) virtualList.measure(listRef.value);
   emit("dropdown-scroll", e);
 }
 
@@ -709,7 +686,7 @@ function toggle() {
 function onDropdownEnter() {
   dropdownReady.value = true;
   // 此刻列表才有真实高度，虚拟窗口的容量以这一次实测为准
-  if (props.virtual) measureViewport();
+  if (props.virtual) virtualList.measure(listRef.value);
 }
 
 function onOptionMouseEnter(index: number) {
@@ -796,17 +773,20 @@ function confirmHighlight() {
   if (opt) selectOption(opt);
 }
 
+/** 收起时 ↓ / Enter / 空格展开，展开时 Esc 收起；展开走 toggle，锚点定位与点击展开一致 */
+const onTriggerKeydown = useTriggerKeydown({
+  isOpen: () => isOpen.value,
+  open: toggle,
+  close: () => {
+    isOpen.value = false;
+  },
+});
+
 /**
- * 键盘快捷键支持：上下切换选项、确认选择、关闭
+ * 键盘快捷键支持：展开 / 收起交给 onTriggerKeydown，这里只管展开后的上下切换与确认选择
  */
 function onKeydown(e: KeyboardEvent) {
-  if (!isOpen.value) {
-    if (e.key === "ArrowDown" || e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      toggle();
-    }
-    return;
-  }
+  if (onTriggerKeydown(e) || !isOpen.value) return;
 
   switch (e.key) {
     case "ArrowDown":
@@ -827,12 +807,10 @@ function onKeydown(e: KeyboardEvent) {
       e.preventDefault();
       confirmHighlight();
       break;
-    case "Escape":
-      e.preventDefault();
-      isOpen.value = false;
-      break;
   }
 }
+
+const { scrollIntoContainer } = useScrollIntoContainer();
 
 /**
  * 滚动逻辑：将目标选项滚动至可视区域
@@ -845,26 +823,18 @@ function scrollToActive(instant = false) {
   // 虚拟模式下 DOM 里只有窗口内的那几项，children 下标与选项下标不再一一对应，
   // 所以位置只能靠「下标 × 步长」算，另外要把容器的上内边距（即占位层的 offsetTop）算进去
   if (props.virtual) {
-    const h = props.virtualItemHeight;
-    const view = container.clientHeight || 240;
-    const padTop = (container.children[0] as HTMLElement | undefined)?.offsetTop ?? 0;
-    const itemTop = padTop + highlightIndex.value * h;
-
-    let target: number;
-    if (instant) {
-      // 展开瞬间：把目标项摆到可视区中间，用户一眼就能看到锚点
-      target = itemTop - view / 2 + h / 2;
-    } else {
-      // 键盘移动：只在越界时滚动最小距离，等价于原生的 block: "nearest"
-      const current = container.scrollTop;
-      if (itemTop < current) target = itemTop;
-      else if (itemTop + h > current + view) target = itemTop + h - view;
-      else return;
-    }
-
-    const maxScrollTop = Math.max(0, container.scrollHeight - view);
-    container.scrollTop = Math.min(Math.max(0, target), maxScrollTop);
-    scrollTop.value = container.scrollTop;
+    virtualList.setViewport(container.clientHeight);
+    const target = virtualList.scrollTopFor(highlightIndex.value, {
+      // 展开瞬间摆到可视区中间，用户一眼就能看到锚点；键盘移动只在越界时滚动最小距离
+      align: instant ? "center" : "nearest",
+      current: container.scrollTop,
+      padding: (container.children[0] as HTMLElement | undefined)?.offsetTop ?? 0,
+      // 上限取容器真实的最大滚动距离：列表下方还有一段内边距
+      max: Math.max(0, container.scrollHeight - container.clientHeight),
+    });
+    if (target === null) return;
+    container.scrollTop = target;
+    virtualList.setScrollTop(container.scrollTop);
     return;
   }
 
@@ -878,7 +848,8 @@ function scrollToActive(instant = false) {
     const maxScrollTop = Math.max(0, container.scrollHeight - viewportHeight);
     container.scrollTop = Math.min(Math.max(0, targetTop), maxScrollTop);
   } else {
-    el.scrollIntoView({ block: "nearest" });
+    // 只滚列表自身：原生 scrollIntoView 会连带滚动页面，页面一滚浮层就按外部滚动收起了
+    scrollIntoContainer(el, { block: "nearest", inline: "nearest" });
   }
 }
 

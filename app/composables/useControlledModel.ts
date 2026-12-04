@@ -16,7 +16,9 @@ export interface ControlledModelOptions<T> {
  * 因而「非受控交互后再切到受控空值」不会回显旧值，父级拒收后同值的下一次更新也不会被去重吞掉。
  */
 export function useControlledModel<T>(name: string, options: ControlledModelOptions<T>): WritableComputedRef<T> {
-    const instance = getCurrentInstance()!;
+    const instance = getCurrentInstance();
+    // 不在 setup 里时读取看起来正常，要到第一次写入才崩；提前报错，位置才对得上原因
+    if (!instance) throw new Error("[useControlledModel] 必须在组件 setup 中同步调用");
     const { present: controlled, refresh } = useRawProp(name);
     const local = shallowRef(options.initial);
     const resolve = options.resolve ?? ((value: unknown) => value as T);

@@ -1,8 +1,9 @@
 import { Command } from "commander";
+import packageJson from "../package.json" assert { type: "json" };
 import { addCommand } from "./commands/add.js";
 import { buildCommand } from "./commands/build.js";
 import { initCommand } from "./commands/init.js";
-import packageJson from "../package.json" assert { type: "json" };
+import { skillCommand } from "./commands/skill.js";
 
 const program = new Command()
   .name("reborn-ui")
@@ -12,6 +13,7 @@ const program = new Command()
 program.addCommand(initCommand());
 program.addCommand(addCommand());
 program.addCommand(buildCommand());
+program.addCommand(skillCommand());
 
 await program.parseAsync(process.argv);
 

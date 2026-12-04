@@ -106,3 +106,17 @@ it('useFieldGroup 只返回只读状态，getErrors 同步返回，注销保留�
   group.clearValidate('age');
   assert.deepEqual(group.getErrors(), []);
 });
+
+it('字段注销后旧的校验错误一并清掉；同一路径被另一个表单项接管时保留', () => {
+  const group = useFieldGroup();
+  group.addField({ uid: 1, prop: 'email' });
+  group.setError('email', '必填');
+  group.removeField({ uid: 1, prop: 'email' });
+  assert.deepEqual(group.getErrors(), [], '表单项隐藏后，它的错误不应继续让整表校验失败');
+
+  group.addField({ uid: 2, prop: 'list.0' });
+  group.addField({ uid: 3, prop: 'list.0' });
+  group.setError('list.0', '必填');
+  group.removeField({ uid: 2, prop: 'list.0' });
+  assert.deepEqual(group.getErrors(), [{ field: 'list.0', message: '必填' }], '路径还有表单项在用，错误保留');
+});

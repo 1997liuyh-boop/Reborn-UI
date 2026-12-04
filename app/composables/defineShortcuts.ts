@@ -2,10 +2,10 @@
 /* eslint-disable regexp/no-useless-quantifier */
 import type { MaybeRefOrGetter } from 'vue'
 import { useActiveElement, useDebounceFn, useEventListener } from '@vueuse/core'
-import { computed, toValue } from 'vue'
+import { computed, effectScope, toValue } from 'vue'
 
 /** 快捷键回调函数类型 */
-type Handler = (event?: KeyboardEvent) => void
+export type Handler = (event?: KeyboardEvent) => void
 
 /**
  * 单个快捷键的配置项
@@ -64,7 +64,7 @@ interface Shortcut {
 }
 
 /** 用于 `extractShortcuts` 的菜单项结构（兼容 ContextMenu / CommandPalette 等组件） */
-interface ShortcutItem {
+export interface ShortcutItem {
   kbds?: string[]
   onSelect?: Handler
   onClick?: Handler
@@ -121,9 +121,30 @@ function convertKeyToCode(key: string) {
     arrowdown: 'ArrowDown',
     arrowleft: 'ArrowLeft',
     arrowright: 'ArrowRight',
+    home: 'Home',
+    end: 'End',
+    pageup: 'PageUp',
+    pagedown: 'PageDown',
+    insert: 'Insert',
+    '/': 'Slash',
+    '\\': 'Backslash',
+    '.': 'Period',
+    ',': 'Comma',
+    ';': 'Semicolon',
+    '\'': 'Quote',
+    '[': 'BracketLeft',
+    ']': 'BracketRight',
+    '-': 'Minus',
+    '=': 'Equal',
+    '`': 'Backquote',
   }
 
   return specialKeys[key.toLowerCase()] || key
+}
+
+/** 默认模式按 event.key 匹配，空格键的 key 是一个空格字符；配置里写 space 更易读，这里换成实际的键值 */
+function normalizeKeyName(key: string) {
+  return key === 'space' ? ' ' : key
 }
 
 /**
@@ -212,8 +233,11 @@ export function extractShortcuts(items: ShortcutItem[] | ShortcutItem[][], separ
 export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, options: ShortcutsOptions = {}) {
   /** 记录最近按下的键序列，用于匹配链式快捷键；只在按键逻辑里读写、从不渲染，用普通数组 */
   const chainedInputs: string[] = []
+  // 焦点追踪与按键监听收进同一个作用域，返回的清理函数一次停掉全部；
+  // 在组件 setup 里调用时它是组件作用域的子作用域，照常随组件销毁
+  const scope = effectScope()
   /** 当前获得焦点的 DOM 元素 */
-  const activeElement = useActiveElement()
+  const activeElement = scope.run(() => useActiveElement())!
   const layoutIndependent = options.layoutIndependent ?? false
   /** 是否为 macOS / iOS：平台不会变，首次解析时求值一次（解析只在客户端按键时发生） */
   let macPlatform: boolean | undefined
@@ -260,7 +284,7 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
    * 只依赖 config：焦点变化不会触发整表重新解析，是否启用在按键时现算。
    */
   const shortcuts = computed<Shortcut[]>(() => {
-    return Object.entries(toValue(config)).map(([key, shortcutConfig]) => {
+    const parsed = Object.entries(toValue(config)).map(([key, shortcutConfig]) => {
       // 值为 falsy 时跳过
       if (!shortcutConfig) {
         return null
@@ -287,7 +311,7 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
         shortcut = {
           key: layoutIndependent
             ? key.split('-').map(part => convertKeyToCode(part)).join('-')
-            : key.toLowerCase(),
+            : key.toLowerCase().split('-').map(normalizeKeyName).join('-'),
           metaKey: false,
           ctrlKey: false,
           shiftKey: false,
@@ -300,9 +324,7 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
         // 过滤掉所有修饰符标识，剩余部分为实际按键
         let baseKey = keySplit.filter(part => !['meta', 'command', 'ctrl', 'shift', 'alt', 'option'].includes(part)).join('_')
 
-        if (layoutIndependent) {
-          baseKey = convertKeyToCode(baseKey)
-        }
+        baseKey = layoutIndependent ? convertKeyToCode(baseKey) : normalizeKeyName(baseKey)
 
         shortcut = {
           key: baseKey,
@@ -343,6 +365,14 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
 
       return shortcut as Shortcut
     }).filter(Boolean) as Shortcut[]
+
+    // 单键与链式的首键相同（g 与 g-h）时，按下 g 就命中单键并清空序列，链式永远等不到第二个键
+    const singles = new Set(parsed.filter(item => !item.chained && !item.metaKey && !item.ctrlKey && !item.altKey && !item.shiftKey).map(item => item.key))
+    for (const item of parsed) {
+      const first = item.chained ? item.key.split('-')[0]! : ''
+      if (first && singles.has(first)) console.warn(`[Shortcut] 链式快捷键 ${item.key} 不会触发：首键 ${first} 已注册为单键快捷键`)
+    }
+    return parsed
   })
 
   /**
@@ -363,11 +393,15 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
     const alphabetKey = layoutIndependent ? /^Key[A-Z]$/i.test(event.code) : /^[a-z]{1}$/i.test(event.key)
     const shiftableKey = layoutIndependent ? shiftableCodes.includes(event.code) : shiftableKeys.includes(event.key.toLowerCase())
 
+    // 链式快捷键不带修饰键：按着 Ctrl / Meta / Alt 的按键不进序列，也打断已经按了一半的序列，
+    // 否则按住 Ctrl 依次按 g、h 会命中 g-h，把浏览器的 Ctrl+H 吞掉。Shift 放行（大写锁定、按住 Shift 输入）
+    const modified = event.metaKey || event.ctrlKey || event.altKey
+    if (modified) chainedInputs.splice(0, chainedInputs.length)
     // 追加到链式输入缓冲区；配置的链式键名已转成小写，按键也统一小写，大写锁定或按住 Shift 时同样能匹配
-    chainedInputs.push(layoutIndependent ? event.code : event.key.toLowerCase())
+    else chainedInputs.push(layoutIndependent ? event.code : event.key.toLowerCase())
 
     // ─── 1. 链式快捷键匹配 ───
-    if (chainedInputs.length >= 2) {
+    if (!modified && chainedInputs.length >= 2) {
       // 取最后两次按键拼接为链式键名
       const chainedKey = chainedInputs.slice(-2).join('-')
 
@@ -390,7 +424,8 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
     for (const shortcut of shortcuts.value.filter(item => !item.chained)) {
       // 匹配按键标识
       if (layoutIndependent) {
-        if (event.code !== shortcut.key) {
+        // 对照表之外的键名原样保留（如 numpadenter），与 event.code 不区分大小写比较
+        if (event.code.toLowerCase() !== shortcut.key.toLowerCase()) {
           continue
         }
       }
@@ -431,6 +466,7 @@ export function defineShortcuts(config: MaybeRefOrGetter<ShortcutsConfig>, optio
     debouncedClearChainedInput()
   }
 
-  // 注册全局 keydown 监听并返回清理函数
-  return useEventListener('keydown', onKeyDown)
+  // 注册全局 keydown 监听，返回清理函数（连同焦点追踪一起停掉）
+  scope.run(() => useEventListener('keydown', onKeyDown))
+  return () => scope.stop()
 }

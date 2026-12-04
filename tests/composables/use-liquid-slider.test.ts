@@ -68,3 +68,21 @@ it('在 effectScope 中使用时，停止作用域会结束动画', async () => 
   await wait(600);
   assert.equal(slider.style.value.left, left, '作用域停止后不再推进');
 });
+
+it('落位只把颜色类属性留给 CSS 过渡；开启「减少动态效果」时连颜色过渡也关掉', () => {
+  const scope = effectScope();
+  const slider = scope.run(() => useLiquidSlider())!;
+  const rect = { left: 0, top: 0, width: 40, height: 20 };
+  const options = { switching: false, liquid: true, vertical: false };
+
+  slider.move(rect, options);
+  assert.equal(slider.style.value.transitionProperty, 'color, background-color, border-color, box-shadow');
+  assert.equal(slider.style.value.transitionDuration, '', '清掉 hide() 写的 0ms');
+
+  const matchMedia = window.matchMedia;
+  window.matchMedia = (() => ({ matches: true, addEventListener() {}, removeEventListener() {} })) as unknown as typeof window.matchMedia;
+  slider.move({ ...rect, left: 40 }, options);
+  window.matchMedia = matchMedia;
+  assert.equal(slider.style.value.transitionProperty, 'none');
+  scope.stop();
+});

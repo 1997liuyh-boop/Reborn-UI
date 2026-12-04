@@ -2,6 +2,7 @@ import type { KbComponent, KbProp } from "./kb.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
+import { BEHAVIOR_INSTALL_NOTE, BEHAVIORS_MISSING, findBehavior, summarizeBehaviors } from "./behaviors.js";
 import { KnowledgeBase, resolveKbDir } from "./kb.js";
 import { matchDesignNodes, searchComponents } from "./search.js";
 import { readSpec } from "./spec.js";
@@ -17,6 +18,8 @@ const kb = new KnowledgeBase(resolveKbDir());
 const instructions = `Reborn-UI 组件库知识库服务。这是一个双端组件库：Web（Nuxt/Vue）与 UniApp 两端同名同构。
 
 选型与写码工作流：search_components 或 list_components 找候选 → get_component 读 props / events / slots 与使用边界（whenToUse / whenNotToUse / pitfalls）→ get_component_example 取示例 → get_install_command 拿安装命令。props / 事件 / 插槽一律以知识库返回为准，不要按同类库的印象推断。候选条目的 whenNotToUse 若把当前场景指向了别的组件，先读那个组件再定。search_components 支持同义词与其它组件库的叫法（tag、badge、红点、胶囊标签），按 UI 稿上看到的样子搜即可。
+
+封装自己的组件（表单控件、下拉、浮层、长列表）或要让 AI 代理读写界面时，先调 list_behaviors 看有没有现成的行为可复用（受控模型、表单接入、浮层定位与关闭、滚动锁、虚拟滚动、焦点陷阱、代理桥），再用 get_behavior 读文档；另写一套会与库内组件的行为对不上（如两套滚动锁互相解锁）。
 
 选型前先按外观对照下表。本库有两处命名与 Element / Ant 相反，最容易选错：
 - 不可点击的小标签：状态、分类、筛选项（Element / Ant 的 Tag，MUI 的 Chip）→ reborn-badge，不是 reborn-button（按钮会被读屏器报成可操作元素）。
@@ -317,6 +320,45 @@ server.tool(
         ? "逐条修正：ui-key 换成 get_component 返回的真实键；prop-value 换成可选值；其余规则按 message 改用对应的变体或组件，改完重新检查。"
         : "没有发现用法问题。静态检查只覆盖写死的取值与 ui 字面量，绑定到变量的部分仍需自行核对。",
     });
+  },
+);
+
+// ===== 行为（composables） =====
+
+server.tool(
+  "list_behaviors",
+  "列出 Reborn-UI 随组件分发的可复用行为（composables 与 lib 里的函数）：受控模型、表单接入、浮层定位与关闭、滚动锁、虚拟滚动、焦点陷阱、键入定位、代理桥等。封装自定义组件、或要实现这些逻辑之前先调用，有现成的就复用，不要另写一套。",
+  {
+    category: z.string().optional().describe("按分类过滤：表单 / 浮层 / 列表 / 交互 / 动效 / 代理 / 组件通信 / 主题"),
+    platform: z.enum(["web", "uniapp"]).optional().describe("按适用端过滤"),
+  },
+  async ({ category, platform }) => {
+    const all = kb.behaviors();
+    if (!all.length) return errorResult(BEHAVIORS_MISSING);
+    const behaviors = summarizeBehaviors(all, { category, platform });
+    return jsonResult({
+      total: behaviors.length,
+      categories: [...new Set(all.map((entry) => entry.category))],
+      behaviors,
+      nextSteps: "对要用的行为调 get_behavior(name) 读签名、示例与使用边界，再动手写；不要只凭一句话说明推断参数。",
+    });
+  },
+);
+
+server.tool(
+  "get_behavior",
+  "获取一个行为的完整文档：签名、参数与返回值、可运行示例、使用边界，以及它的源文件位置和库内哪些组件在用。",
+  {
+    name: z.string().min(1).describe("导出名或文档 id，如 useVirtualList、use-focus-trap，取自 list_behaviors"),
+  },
+  async ({ name }) => {
+    const all = kb.behaviors();
+    if (!all.length) return errorResult(BEHAVIORS_MISSING);
+    const behavior = findBehavior(all, name);
+    if (!behavior) {
+      return errorResult(`行为不存在：${name}。可用的行为：${all.map((entry) => entry.name).join("、")}`);
+    }
+    return jsonResult({ ...behavior, install: BEHAVIOR_INSTALL_NOTE });
   },
 );
 

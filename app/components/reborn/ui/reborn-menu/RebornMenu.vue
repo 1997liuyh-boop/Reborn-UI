@@ -14,7 +14,6 @@ import {
   Comment,
   computed,
   Fragment,
-  getCurrentInstance,
   nextTick,
   onBeforeUnmount,
   onMounted,
@@ -26,13 +25,14 @@ import {
   useTemplateRef,
   watch,
 } from "vue";
+import { useControlledModel } from "~/composables/useControlledModel";
+import { useScrollIntoContainer } from "~/composables/useScrollIntoContainer";
 import { cn } from "~/lib/utils";
 import theme, { isMenuGroup, isSubMenu, MENU_INJECTION_KEY } from "./reborn-menu.config";
 // 兄弟组件一律显式导入：经 CLI 复制到使用方项目后，不能指望对方的自动导入按同样的名字解析（如 Nuxt 的 pathPrefix）
 import RebornMenuItems from "./RebornMenuItems.vue";
 import RebornSubMenu from "./RebornSubMenu.vue";
 import { useMenuEllipsis } from "./useMenuEllipsis";
-import { useScrollIntoContainer } from "./useScrollIntoContainer";
 // RebornMenuItems / RebornSubMenu 由 Nuxt 全局自动注册（nuxt.config 的 pathPrefix: false），
 // 这里刻意不写静态 import：三个组件互为递归引用，静态导入会形成 ESM 循环依赖。
 
@@ -188,8 +188,8 @@ const selectedKeys = defineModel<string[]>("selectedKeys", {
   default: () => [],
 });
 
-/** 当前展开的子菜单标识集合 */
-const openKeys = defineModel<MenuValue[]>("openKeys", {
+/** 当前展开的子菜单标识集合；读写经下方的 useControlledModel */
+defineModel<MenuValue[]>("openKeys", {
   default: () => [],
 });
 
@@ -198,13 +198,12 @@ const slots = useSlots();
 const appRouter = useRouter();
 
 /** 受控时始终读取父级值，拒收更新不能留下本地展开副本 */
-const instance = getCurrentInstance();
-const hasOpenKeys = () => {
-  const raw = instance?.vnode.props ?? {};
-  return "openKeys" in raw || "open-keys" in raw;
-};
+const openKeys = useControlledModel<MenuValue[]>("openKeys", {
+  initial: [],
+  resolve: value => (value as MenuValue[] | undefined) ?? [],
+});
 if (!openKeys.value.length && props.defaultOpeneds.length) openKeys.value = [...props.defaultOpeneds];
-const openedMenus = computed<readonly string[]>(() => hasOpenKeys() ? (instance?.props.openKeys as string[] ?? []) : openKeys.value);
+const openedMenus = computed<readonly string[]>(() => openKeys.value);
 /** 完整路径只作内部簿记，不参与渲染 */
 let openedMenuPaths: Record<string, string[]> = {};
 const subMenuPaths = new Map<string, string[]>();

@@ -1,7 +1,7 @@
 ---
 title: useFieldGroup
 description: 表单三层状态共享：useFieldGroup 管字段与错误，useFieldGroupItem 管表单项，useFormInject 让控件继承表单的尺寸、禁用与校验。
-category: Composables
+category: 表单
 navigation:
   badges:
     - label: Web
@@ -9,8 +9,6 @@ navigation:
     - label: UniApp
       color: success
 ---
-
-# useFieldGroup
 
 `useFieldGroup.ts` 导出三个配套函数，分别对应表单的三层：
 
@@ -20,7 +18,7 @@ navigation:
 
 前两个由表单组件自己调用；业务开发里最常用到的是 `useFormInject`：自己写的表单控件调用它之后，放进 `RebornForm` 就能跟随表单的尺寸与禁用状态，并参与校验。
 
-Web 端源码在 `app/composables/useFieldGroup.ts`，UniApp 端在 `packages/uniapp-project/src/composables/useFieldGroup.ts`，两端导出名与签名一致，行为差异见「两端差异」。
+Web 端源码在 `app/composables/useFieldGroup.ts`，UniApp 端在 `packages/uniapp-project/src/composables/useFieldGroup.ts`，两端的三个函数同名、签名一致，实现上的出入见「两端差异」。
 
 ## API
 
@@ -47,7 +45,7 @@ function useFieldGroup(): {
 | `fields` | 只读的已注册字段名集合，`RebornForm` 校验整个表单时逐个校验其中的字段。 |
 | `fieldInstances` | 只读的已注册表单项条目，按注册先后排列，不代表页面上的先后顺序。 |
 | `addField` | 追加一个条目；带 `prop` 时同时把字段名加入 `fields`。 |
-| `removeField` | 按 `uid` 与 `prop` 找回注册时的条目并移除；只有没有其他条目再使用同一 `prop` 时，才把字段名移出 `fields`。 |
+| `removeField` | 按 `uid` 与 `prop` 找回注册时的条目并移除；只有没有其他条目再使用同一 `prop` 时，才把字段名移出 `fields`，并同时清掉这个字段的错误。 |
 | `setError` | 写入字段错误；`prop` 为空字符串时忽略。 |
 | `removeError` | 删除字段错误；`prop` 为空字符串或该字段本无错误时不做任何事。 |
 | `getError` | 读取字段错误，无错误时返回空字符串。 |
@@ -68,12 +66,12 @@ interface FormValidateError {
 ### 注入键与上下文类型
 
 ```ts
-type FormTrigger = 'blur' | 'change' | 'none' | Array<'blur' | 'change'>
+type FormTrigger = 'blur' | 'change' | 'none' | ReadonlyArray<'blur' | 'change'>
 
 interface FormFieldEntry {
   uid?: number
   prop: string
-  getBoundingClientRect?: (callback: (rect: DOMRect) => void) => void
+  getBoundingClientRect?: (callback: (rect: DOMRect) => void) => void // UniApp 端回调参数是节点查询结果，类型为 any
   getElement?: () => Element | null // 仅 Web 端
 }
 
@@ -101,8 +99,8 @@ interface FormItemContext {
   validate: (trigger: 'blur' | 'change') => void
 }
 
-const FORM_KEY: InjectionKey<FormContext>
-const FORM_ITEM_KEY: InjectionKey<FormItemContext>
+const FORM_KEY: InjectionKey<FormContext | null>
+const FORM_ITEM_KEY: InjectionKey<FormItemContext | null>
 ```
 
 | 导出 | 说明 |
@@ -114,11 +112,13 @@ const FORM_ITEM_KEY: InjectionKey<FormItemContext>
 
 自己封装表单容器、需要让库内控件继承尺寸与禁用状态时，用 `provide(FORM_KEY, { props, addField, removeField, getError, validateField })` 提供上下文。
 
+两个键都允许提供 `null`：复合控件内部又用了库内的输入类控件、不想让它们被外层表单接管时，在复合控件里 `provide(FORM_KEY, null)` 与 `provide(FORM_ITEM_KEY, null)`，内部控件就按「不在表单内」处理。Web 端的 `RebornColorPicker`、`RebornTransfer` 就是这样隔离内部输入框的。
+
 ### useFieldGroupItem
 
 ```ts
 function useFieldGroupItem(props: UseFieldGroupItemProps): {
-  form: any
+  form: FormContext | undefined
   error: ComputedRef<string>
   labelPosition: ComputedRef<string>
   labelWidth: ComputedRef<string | number>
@@ -236,18 +236,22 @@ function onInput(event: Event) {
 
 | 项 | Web | UniApp |
 | :--- | :--- | :--- |
-| `useFormInject` 的参数 | 可省略，默认 `{}` | 必须传入 |
-| `getBoundingClientRect` | 同步读取根节点 `$el.getBoundingClientRect()` | 用 `uni.createSelectorQuery()` 异步查询组件内的 `.re-form-item` |
+| 「控件是否显式写了 `size`」的来源 | 经 `useRawProp('size')` 读控件 vnode 上的原始值，组件更新前刷新 | 同样经 `useRawProp('size')`；小程序端读的是原生属性缓存，祖先组件更新后也会刷新 |
+| `getBoundingClientRect` | 同步读取根节点 `$el.getBoundingClientRect()`，回调参数是 `DOMRect` | 用 `uni.createSelectorQuery()` 异步查询组件内的 `.re-form-item`，回调参数是节点查询结果 |
 | 注册到表单的条目 | `{ uid, prop, getBoundingClientRect, getElement }` | `{ uid, prop, getBoundingClientRect }` |
 | 表单默认 `labelWidth` | `'140px'` | `'140rpx'` |
+| 额外导出 | 无 | 多导出一个 `UseFieldGroupProps`（`{ modelValue?: any }`），三个函数都没有用到它 |
 
 Web 端多出的 `getElement` 返回表单项根节点：`RebornForm` 校验失败时用它按文档顺序找出第一个出错字段，再调用原生 `scrollIntoView` 滚到可视区中部。它只放进注册条目，不在 `useFieldGroupItem` 的返回值里。
 
 ## 使用说明
 
+- **`useFieldGroupItem` 与 `useFormInject` 要在组件 `setup` 里同步调用**：两者内部用 `inject` 取上下文、用 `getCurrentInstance` 取组件实例，并注册生命周期钩子（表单项的 `onMounted` / `onUnmounted`，控件的 `onBeforeUpdate`）。放到事件回调或 `await` 之后调用时拿不到注入，表单项不会注册，控件也读不到表单的配置。`useFieldGroup` 本身只创建状态、不依赖组件实例，但它的返回值要经 `provide` 下发，同样写在 `setup` 里。字段的注册与注销跟随表单项的挂载与卸载，不需要手动清理；服务端渲染阶段不执行 `onMounted`，所以服务端不注册字段。
+- **同时安装了 `@nuxt/ui` 时要显式 import**：`@nuxt/ui` 也提供名为 `useFieldGroup` 的自动导入，返回的是另一套结构（没有 `addField` / `removeField` / `getError`）。两者默认优先级相同，哪一个生效取决于导入列表的先后顺序；本文档站在 `nuxt.config.ts` 里给本地 composable 抬高了优先级，业务项目没有这段配置。从 `~/composables/useFieldGroup` 显式 import 不受自动导入的影响，库内组件都是这样写的。
+- **字段注销时一并清掉它的错误**：带着错误的表单项被 `v-if` 隐藏、被动态列表删掉或改了 `prop` 之后，这个字段已经没有地方显示错误。`removeField` 在确认没有其他表单项接管同一路径时会清除它的错误，否则残留的记录会让 `getErrors()` 一直返回它、整表校验再也通不过。路径被另一个表单项接管时错误保留，接管的表单项会显示它，直到下一次校验把它刷新。
 - **`useFieldGroupItem` 要传组件的响应式 props 本身**：函数内部在 `computed` 和 `watch` 里读取 `props.xxx`。如果传入解构或拷贝出来的普通对象，只能拿到初始值：之后修改 `label-position`、`label-width`、`trigger` 不生效，`prop` 变化也不会重新注册；动态增删表单项后，下标前移的项仍按旧路径注册，校验会落到错误的字段上。
 - **注销按 `uid + prop` 匹配**：调用方注销时传的是新对象，按引用查找会找不到。同一路径可能已被另一个表单项接管（动态列表删掉中间项时，后面的项先改用这个路径注册，被删项随后才卸载），所以只要还有条目在用这个路径，就保留 `fields` 里的字段名，否则接管的项会被漏掉、不再参与校验。
-- **`size` 以控件显式传入为准**：组件的 `props.size` 已经带上了默认值，分不出是否显式传入，所以判断依据是控件 vnode 上有没有写 `size`。vnode 本身不是响应式的，父级增删 `size` 属性时控件会随之更新，函数在更新前重新读一次，因此「写了与默认值相同的 `size` 再删掉」也会切回跟随表单。表单的 `size` 只是表单内控件的默认尺寸。
+- **`size` 以控件显式传入为准**：组件的 `props.size` 已经带上了默认值，分不出是否显式传入，所以判断依据是使用方在控件标签上写的原始值（通过 [`useRawProp`](/composables/use-raw-prop) 读取）：写了非空的 `size` 才算显式传入，没写或写成 `undefined` / `null` 都按没写处理。标签上的原始属性不是响应式数据，父级增删 `size` 属性时控件会随之更新，函数在更新前重新读一次，因此「写了与默认值相同的 `size` 再删掉」也会切回跟随表单。表单的 `size` 只是表单内控件的默认尺寸。
 - **控件尺寸不经过表单项**：`RebornFormItem` 没有自己的 `size`，`useFieldGroupItem` 算出的 `size` 只是表单 `size` 加上 `'sm'` 兜底，只用于表单项自身样式。控件直接读表单，所以表单项单独使用（外面没有 `RebornForm`）或表单 `size` 为空字符串时，控件保持自己的默认尺寸，放在表单项里与直接放在表单里的控件尺寸一致。
 - **注入键是 `Symbol`**：表单与表单项用 `FORM_KEY` / `FORM_ITEM_KEY` 提供上下文，不再使用字符串键 `'rebornForm'` / `'rebornFormItem'`，避免与使用方自己的同名 `provide` 冲突。自己按字符串 `inject('rebornForm')` 的代码要改为 `inject(FORM_KEY)`。
 - **`disabled` 原样透传**：结果是 `form.props.disabled || props.disabled` 的原值，不做布尔化。控件的 `disabled` 如果允许传数组之类的非布尔值（例如按滑块分别禁用），整体禁用要用 `=== true` 判断，否则数组本身为真值，会被当成整体禁用。

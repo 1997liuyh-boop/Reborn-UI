@@ -1,6 +1,7 @@
 import type { KbComponent, KbIndexEntry, KbProp } from "~~/packages/mcp/src/kb";
 import { searchComponents } from "~~/packages/mcp/src/search";
 import { buildPlaygroundUrl } from "~~/shared/playgroundUrl";
+import { createAgent } from "~/lib/agent";
 
 /** WebMCP 工具定义，字段与规范的 ModelContextTool 字典对应 */
 export interface WebMcpTool {
@@ -60,6 +61,8 @@ const ID_PARAM = { type: "string", description: "组件 id（kebab-case），如
 
 /** 文档站向浏览器内 AI 代理暴露的工具，名称与 packages/mcp 的同名工具保持一致 */
 export function createWebMcpTools({ navigate }: WebMcpToolDeps): WebMcpTool[] {
+  // 页面上登记到代理桥的界面单元（目前是各组件文档页的演练场）经它读写
+  const agent = createAgent();
   return [
     {
       name: "search_components",
@@ -168,6 +171,48 @@ export function createWebMcpTools({ navigate }: WebMcpToolDeps): WebMcpTool[] {
         if (window.location.pathname.replace(/\/$/, "") === "/playground") window.location.hash = url.slice(url.indexOf("#"));
         else await navigate(url);
         return { opened: url };
+      },
+    },
+    {
+      name: "ui_snapshot",
+      title: "读取页面上可操作的界面",
+      description:
+        "列出当前页面上可由代理直接读写的界面单元及其状态。组件文档页的演练场会出现在这里：state 里有组件名与当前的传参代码，fields 是可调的参数（名称、类型、当前值、可选值），actions 是可执行的操作。要改参数时先调它拿到目标 id 与字段，再调 ui_act。当前页面没有这类单元时返回空列表。",
+      inputSchema: {
+        type: "object",
+        properties: {
+          kind: { type: "string", description: "只列出该种类的目标，如 playground；不传则全部列出" },
+        },
+      },
+      annotations: { readOnlyHint: true },
+      async execute(input) {
+        const kind = readString(input, "kind");
+        const targets = agent.query(kind ? { kind } : {});
+        return targets.length
+          ? { total: targets.length, targets }
+          : { total: 0, targets: [], note: "当前页面没有可操作的界面单元。组件文档页（用 open_component_doc 打开）的演练场支持读写参数。" };
+      },
+    },
+    {
+      name: "ui_act",
+      title: "操作页面上的界面",
+      description:
+        "对 ui_snapshot 列出的目标执行一个操作，直接改变用户正在看的界面。演练场支持 set_params（args 为 { params: { 参数名: 新值 } }，一次可改多个）与 reset。返回操作结果与目标的最新状态；参数不合法时返回 error 并说明可选值。",
+      inputSchema: {
+        type: "object",
+        properties: {
+          target: { type: "string", description: "目标 id，取自 ui_snapshot，如 playground:RebornButton" },
+          action: { type: "string", description: "操作名，取自该目标的 actions，如 set_params、reset" },
+          args: { type: "object", description: "操作参数，见该操作的 params 说明；没有参数时可省略" },
+        },
+        required: ["target", "action"],
+      },
+      async execute(input) {
+        const target = readString(input, "target");
+        const action = readString(input, "action");
+        if (!target || !action) return fail("target 与 action 不能为空，先用 ui_snapshot 查看可用的目标与操作");
+        const args = input.args && typeof input.args === "object" && !Array.isArray(input.args) ? (input.args as Record<string, unknown>) : {};
+        return agent.act(target, action, args);
       },
     },
   ];

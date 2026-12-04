@@ -84,9 +84,9 @@ export default {
         label: "transition-colors",
         /**
          * 分段按钮（variant=button）的选中滑块：组容器量出选中项的位置交给 useLiquidSlider 写进行内样式，
-         * 这里只管形态与过渡。液体形变两段的时长与缓动由行内样式按阶段给出，要用到 transform 压扁，所以过渡取 all。
+         * 这里只管形态与颜色过渡。位置与形变由 useLiquidSlider 逐帧写入，它会把过渡属性收窄到颜色类，
          * z-0 压在选项下面，选项自身 relative z-[1] 浮在上层，滑过途中不会遮住沿途文字；
-         * 底色随选中项的 appearance × color 切换，也一起过渡
+         * 底色随选中项的 appearance × color 切换时按这里的时长渐变
          */
         slider: "pointer-events-none absolute z-0 rounded-sm shadow-sm transition-all duration-300 ease-out motion-reduce:transition-none",
     },

@@ -9,8 +9,12 @@
 import type { SelectTriggerProps } from "../reborn-select-trigger/RebornSelectTrigger.vue";
 import type { cascaderColors, CascaderFieldNames, CascaderFieldUI, CascaderOption, CascaderOptionValue, cascaderSizes, CascaderUI, CascaderValue, cascaderVariants, VirtualListProps } from "./reborn-cascader.config";
 import type { CascaderNode } from "./reborn-cascader.tree";
-import { computed, getCurrentInstance, nextTick, onBeforeUnmount, onBeforeUpdate, provide, shallowRef, useTemplateRef, watch } from "vue";
+import { computed, getCurrentInstance, nextTick, onBeforeUnmount, provide, shallowRef, useTemplateRef, watch } from "vue";
+import { useControlledModel } from "~/composables/useControlledModel";
 import { useFormInject } from "~/composables/useFieldGroup";
+import { useRawProp } from "~/composables/useRawProp";
+import { useTriggerKeydown } from "~/composables/useTriggerKeydown";
+import { useVirtualList } from "~/composables/useVirtualList";
 import { tv } from "~/lib/tv";
 import { cn } from "~/lib/utils";
 import RebornBadge from "../reborn-badge/RebornBadge.vue";
@@ -150,8 +154,8 @@ const emit = defineEmits<{
 
 /*
  * 三个双向绑定：绑定值（v-model）、输入框的值（v-model:input-value）、是否显示下拉框（v-model:popup-visible）。
- * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值时 useModel 会改写缓存；非受控时写进去的值
- * 还会成为受控后「同值不派发」的去重基准，吞掉父级要收的事件。读取按严格受控取父级原始值，写入直接派发事件。
+ * defineModel 只负责声明属性与 update 事件，读写都不经它的本地缓存：只传值不接 update 事件时 useModel 会改写缓存，
+ * 读它就成了「只读绑定点了照样变」。统一按严格受控处理，父级不回写就保持父值，与 Badge / Overlay / Menu 及 UniApp 端一致。
  */
 defineModel<CascaderValue>({ default: undefined });
 defineModel<string | undefined>("inputValue", { default: undefined });
@@ -159,33 +163,19 @@ defineModel<boolean | undefined>("popupVisible", { default: undefined });
 
 const b = tv(theme);
 const instance = getCurrentInstance()!;
-/** 父级是否在 vnode 上写了该属性（含 kebab 写法）：据此区分「未绑定」与「显式绑定 undefined」 */
-function isBound(name: string) {
-  const vnodeProps = instance.vnode.props ?? {};
-  const kebab = name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-  return Object.hasOwn(vnodeProps, name) || Object.hasOwn(vnodeProps, kebab);
-}
-/**
- * 三个 v-model 各自的受控判定。是否显式绑定也必须响应父级更新（包括未绑定切到 undefined），
- * 但只存布尔结果：shallowRef 写入相同的值不会触发依赖，下游的 currentValue 与回显计算只在受控状态真的变化时重算。
- */
-const bound = {
-  modelValue: shallowRef(isBound("modelValue")),
-  inputValue: shallowRef(isBound("inputValue")),
-  popupVisible: shallowRef(isBound("popupVisible")),
-};
-onBeforeUpdate(() => {
-  bound.modelValue.value = isBound("modelValue");
-  bound.inputValue.value = isBound("inputValue");
-  bound.popupVisible.value = isBound("popupVisible");
-});
-function isControlled(name: keyof typeof bound = "modelValue") {
-  return bound[name].value;
-}
 
-/** 三份非受控状态：未绑定对应 v-model 时由它们承载 */
-const innerValue = shallowRef<CascaderValue>(props.defaultValue);
-const innerInputValue = shallowRef(props.defaultInputValue);
+/** 绑定值与输入框的值：未绑定对应 v-model 时由 default-* 起始，内部自行维护 */
+const currentValue = useControlledModel<CascaderValue>("modelValue", { initial: props.defaultValue });
+const inputValue = useControlledModel<string>("inputValue", {
+  initial: props.defaultInputValue,
+  resolve: (value) => (value as string | null | undefined) ?? "",
+});
+
+/**
+ * 下拉显隐不走 useBooleanModel：非受控下重复写入同一个值（已收起时调 close()、禁用时强制收起）
+ * 这里照样派发 update:popupVisible，交给 hook 会被去重掉。
+ */
+const { present: popupVisibleBound } = useRawProp("popupVisible");
 const innerPopupVisible = shallowRef(props.defaultPopupVisible);
 
 const {
@@ -198,21 +188,10 @@ const {
 const isDisabled = computed(() => fieldGroupDisabled.value || props.disabled);
 const currentSize = computed(() => fieldGroupSize.value || props.size);
 
-/**
- * 受控时只认父级传入的原始值（instance.props），不读 defineModel 的本地缓存：
- * 只传值不接 update 事件时 useModel 会改写本地缓存，读它就成了「只读绑定点了照样变」。
- * 统一按严格受控处理，父级不接收（不回写）就保持父值，与 Badge / Overlay / Menu 及 UniApp 端一致。
- */
-const currentValue = computed<CascaderValue>(() =>
-  isControlled() ? instance.props.modelValue as CascaderValue : innerValue.value,
-);
-const inputValue = computed(() =>
-  isControlled("inputValue") ? (instance.props.inputValue as string | undefined) ?? "" : innerInputValue.value,
-);
 const isOpen = computed({
-  get: () => isControlled("popupVisible") ? !!instance.props.popupVisible : innerPopupVisible.value,
+  get: () => popupVisibleBound.value ? !!instance.props.popupVisible : innerPopupVisible.value,
   set: (visible: boolean) => {
-    if (!isControlled("popupVisible")) innerPopupVisible.value = visible;
+    if (!popupVisibleBound.value) innerPopupVisible.value = visible;
     instance.emit("update:popupVisible", visible);
   },
 });
@@ -369,36 +348,42 @@ function searchStateOf(node: CascaderNode) {
   return getCheckState(node, checkedKeys.value);
 }
 
-const searchScrollTop = shallowRef(0);
+/* 搜索结果是单列表，直接用一份虚拟窗口；行高口径与面板一致（33 = 选项行 29px + 行间距 4px） */
 const searchListRef = useTemplateRef<HTMLElement>("searchListRef");
-const searchHeight = shallowRef(240);
+const searchItemHeight = computed(() => Math.max(1, props.virtualListProps?.height ?? 33));
+const searchVirtual = computed(() =>
+  !!props.virtualListProps && searchResults.value.length > (props.virtualListProps.threshold ?? 0),
+);
+const {
+  range: searchRange,
+  offset: searchOffset,
+  totalHeight: searchTotalHeight,
+  measure: measureSearchList,
+  reset: resetSearchList,
+} = useVirtualList({
+  count: () => searchResults.value.length,
+  itemHeight: searchItemHeight,
+  buffer: () => props.virtualListProps?.buffer ?? 4,
+  enabled: searchVirtual,
+  fallbackViewport: 240,
+});
 const searchRows = computed(() => {
-  const nodes = searchResults.value;
-  const height = Math.max(1, props.virtualListProps?.height ?? 33);
-  const buffer = props.virtualListProps?.buffer ?? 4;
-  const virtual = !!props.virtualListProps && nodes.length > (props.virtualListProps.threshold ?? 0);
-  const start = virtual ? Math.max(0, Math.floor(searchScrollTop.value / height) - buffer) : 0;
-  const end = virtual ? start + Math.ceil(searchHeight.value / height) + buffer * 2 : nodes.length;
-  return { virtual, height, totalHeight: nodes.length * height, offset: start * height,
-    rows: nodes.slice(start, end).map(node => ({ node, ...searchStateOf(node) })) };
+  const { start, end } = searchRange.value;
+  return searchResults.value.slice(start, end).map((node) => ({ node, ...searchStateOf(node) }));
 });
 function onSearchScroll(event: Event) {
-  const element = event.target as HTMLElement;
-  searchScrollTop.value = element.scrollTop;
-  searchHeight.value = element.clientHeight || 240;
+  measureSearchList(event.target as HTMLElement);
 }
 watch(searchResults, () => {
   // 数据窗口与真实滚动位置一同复位，避免窗口回到首批而视口仍停在底部。
-  searchScrollTop.value = 0;
-  if (searchListRef.value) searchListRef.value.scrollTop = 0;
+  resetSearchList(searchListRef.value);
 }, { flush: "post" });
 let searchTimer: ReturnType<typeof setTimeout> | undefined;
 
-/** 写回输入框的值。受控与非受控两份状态同时更新 */
+/** 写回输入框的值 */
 function setInputValue(value: string) {
   if (inputValue.value === value) return;
-  if (!isControlled("inputValue")) innerInputValue.value = value;
-  instance.emit("update:inputValue", value);
+  inputValue.value = value;
   emit("input-value-change", value);
 }
 
@@ -417,8 +402,7 @@ function onSearchInput(event: Event) {
 /* ---------------- 值的写回 ---------------- */
 
 function updateValue(value: CascaderValue) {
-  if (!isControlled()) innerValue.value = value;
-  instance.emit("update:modelValue", value);
+  currentValue.value = value;
   emit("change", value);
   validate("change");
 }
@@ -497,22 +481,18 @@ function onOutsideClose() {
   if (isOpen.value) isOpen.value = false;
 }
 
-function onKeydown(event: KeyboardEvent) {
-  if (isDisabled.value) return;
-
-  if (!isOpen.value) {
-    if (event.key === "ArrowDown" || event.key === "Enter") {
-      event.preventDefault();
-      isOpen.value = true;
-    }
-    return;
-  }
-
-  if (event.key === "Escape") {
-    event.preventDefault();
+/** 键盘交互：收起时 ↓ / Enter 展开（空格不算），展开时 Esc 收起 */
+const onKeydown = useTriggerKeydown({
+  isOpen: () => isOpen.value,
+  open: () => {
+    isOpen.value = true;
+  },
+  close: () => {
     isOpen.value = false;
-  }
-}
+  },
+  openKeys: ["ArrowDown", "Enter"],
+  disabled: isDisabled,
+});
 
 /**
  * 焦点事件经 RebornSelectTrigger 透传到它的根节点（模板上的 @focusin / @focusout）。
@@ -835,18 +815,18 @@ defineExpose({
           <div v-if="isSearchMode" ref="searchListRef" :class="ui.searchList()" @scroll="onSearchScroll">
             <div
               v-if="searchResults.length"
-              :class="searchRows.virtual ? 'relative shrink-0' : undefined"
-              :style="searchRows.virtual ? { height: `${searchRows.totalHeight}px` } : undefined"
+              :class="searchVirtual ? 'relative shrink-0' : undefined"
+              :style="searchVirtual ? { height: `${searchTotalHeight}px` } : undefined"
             >
               <div
-                :class="searchRows.virtual ? 'absolute inset-x-0 top-0 flex flex-col gap-0' : ui.optionList()"
-                :style="searchRows.virtual ? { transform: `translateY(${searchRows.offset}px)`, gap: '0px' } : undefined"
+                :class="searchVirtual ? 'absolute inset-x-0 top-0 flex flex-col gap-0' : ui.optionList()"
+                :style="searchVirtual ? { transform: `translateY(${searchOffset}px)`, gap: '0px' } : undefined"
               >
                 <div
-                  v-for="{ node, checked, indeterminate } in searchRows.rows"
+                  v-for="{ node, checked, indeterminate } in searchRows"
                   :key="node.key"
-                  :class="[ui.option({ active: checked }), checked ? ui.optionActive() : '', searchRows.virtual && 'm-0 box-border shrink-0']"
-                  :style="searchRows.virtual ? { height: `${searchRows.height}px`, boxSizing: 'border-box' } : undefined"
+                  :class="[ui.option({ active: checked }), checked ? ui.optionActive() : '', searchVirtual && 'm-0 box-border shrink-0']"
+                  :style="searchVirtual ? { height: `${searchItemHeight}px`, boxSizing: 'border-box' } : undefined"
                   :data-disabled="node.disabled ? 'true' : 'false'"
                   @click="onSearchPick(node)"
                 >

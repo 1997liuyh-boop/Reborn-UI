@@ -1,6 +1,8 @@
+import type { KbBehavior } from "./behaviors.js";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { parseBehaviors } from "./behaviors.js";
 
 // ===== 知识库数据类型（与 scripts/kb/schema.ts 生成的结构对应，此处只声明消费用字段） =====
 
@@ -231,6 +233,7 @@ export class KnowledgeBase {
   private readonly traits: KbDesignTrait[];
   private readonly lint: KbDesignLint[];
   private readonly componentCache = new Map<string, KbComponent>();
+  private behaviorEntries: KbBehavior[] | null = null;
 
   constructor(dir: string) {
     this.dir = dir;
@@ -269,6 +272,15 @@ export class KnowledgeBase {
   /** 模板用法规则（索引里没有时为空数组） */
   designLint(): KbDesignLint[] {
     return this.lint;
+  }
+
+  /** 行为清单；behaviors.json 不存在（旧快照、未重新构建）时为空数组 */
+  behaviors(): KbBehavior[] {
+    if (!this.behaviorEntries) {
+      const file = path.join(this.dir, "behaviors.json");
+      this.behaviorEntries = fs.existsSync(file) ? parseBehaviors(JSON.parse(fs.readFileSync(file, "utf8"))) : [];
+    }
+    return this.behaviorEntries;
   }
 
   /** 全部分类及其组件数 */

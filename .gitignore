@@ -110,6 +110,7 @@ packages/module/registry/
 # 知识库」的守卫（见 .github/workflows/kb-check.yml 的 git diff 检查）。
 # 新克隆或需要本地测试时运行：pnpm kb:bootstrap
 knowledge/components/
+knowledge/behaviors.json
 knowledge/report.json
 knowledge/schema/
 

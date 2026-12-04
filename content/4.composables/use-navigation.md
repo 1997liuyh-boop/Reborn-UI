@@ -1,14 +1,12 @@
 ---
 title: useNavigation
 description: 文档站侧边栏使用：按当前路由与顶栏平台开关，从 Nuxt Content 导航树中取出当前分区的导航数据。
-category: Composables
+category: 站点内部
 navigation:
   badges:
     - label: Web
       color: info
 ---
-
-# useNavigation
 
 `useNavigation` 服务于 Reborn UI 文档站自身的侧边栏（`DocsAsideLeftBody`），不是组件库的通用能力。它读取当前路由的第一个路径段，从导航树里找到对应的顶级分区，并按顶栏的 Web / UniApp 开关裁剪组件分区后返回。
 

@@ -57,9 +57,9 @@ export interface FormItemContext {
 }
 
 /** 表单上下文的注入键：提供方（RebornForm）与注入方共用，上下文结构改动时两边都有编译期检查（与 Web 端一致） */
-export const FORM_KEY: InjectionKey<FormContext> = Symbol('reborn-form')
+export const FORM_KEY: InjectionKey<FormContext | null> = Symbol('reborn-form')
 /** 表单项上下文的注入键：提供方（RebornFormItem）与注入方共用 */
-export const FORM_ITEM_KEY: InjectionKey<FormItemContext> = Symbol('reborn-form-item')
+export const FORM_ITEM_KEY: InjectionKey<FormItemContext | null> = Symbol('reborn-form-item')
 
 /** 注入最近的表单上下文，不在表单内时为 null */
 function injectFormContext(): FormContext | null {
@@ -102,6 +102,8 @@ export function useFieldGroup() {
       const next = new Set(fields.value)
       next.delete(field.prop)
       fields.value = next
+      // 字段已无人使用，旧错误一并清掉：否则它不再显示，却仍让整表校验不通过
+      removeError(field.prop)
     }
   }
 
@@ -258,7 +260,7 @@ export function useFieldGroupItem(props: UseFieldGroupItemProps) {
   }
 }
 
-export function useFormInject(props: any) {
+export function useFormInject(props: any = {}) {
   const form = injectFormContext()
   const formItem = injectFormItemContext()
 

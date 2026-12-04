@@ -32,9 +32,13 @@ import {
 /**
  * 组件 Props 类型
  */
-type ComponentProps<T> = T extends new (...args: any[]) => { $props: infer P }
+export type OverlayComponentProps<T> = T extends new (...args: any[]) => { $props: infer P }
   ? Partial<P>
   : Record<string, any>;
+type ComponentProps<T> = OverlayComponentProps<T>;
+
+/** 插槽内容：直接给 VNode，或给渲染函数（参数是组件传给该插槽的作用域数据，如 Dialog 的 { close, confirm }） */
+type OverlaySlot = VNode | ((slotProps: any) => VNode | VNode[]);
 
 /**
  * Overlay 配置选项
@@ -53,11 +57,11 @@ export interface OverlayOptions<T extends Component> {
    */
   persistent?: boolean;
   /** 内容插槽 */
-  content?: VNode | (() => VNode);
+  content?: OverlaySlot;
   /** 头部插槽 */
-  header?: VNode | (() => VNode);
+  header?: OverlaySlot;
   /** 底部插槽 */
-  footer?: VNode | (() => VNode);
+  footer?: OverlaySlot;
   /**
    * 确认回调（命令式确认框专用）
    * - 提供后：点击确认时确认按钮进入 loading 并执行本回调
@@ -121,6 +125,10 @@ interface OverlayState {
   disposed: boolean;
   /** 本次 open() 的 Promise 解析函数 */
   resolve?: (value: any) => void;
+  /** 组件刚发出 cancel、还没走到 beforeClose 时记下的结果，由随后的那次 beforeClose 取走 */
+  pendingValue?: any;
+  /** beforeClose 放行后、组件发出 update:modelValue(false) 时用来解析 Promise 的结果 */
+  closeValue?: any;
   /** 离场兜底定时器：组件不发 closed 时到点强制移出宿主 */
   leaveTimer?: ReturnType<typeof setTimeout>;
 }
@@ -147,12 +155,12 @@ function withLoading(btn: any, loading: boolean) {
 }
 
 /** 构建传递给目标组件的具名插槽（content 选项映射到 default 正文插槽，header / footer 同名透传） */
-function buildSlots(state: OverlayState): Record<string, () => VNode> {
-  const slots: Record<string, () => VNode> = {};
+function buildSlots(state: OverlayState) {
+  const slots: Record<string, (slotProps: any) => VNode | VNode[]> = {};
   (['content', 'header', 'footer'] as const).forEach((key) => {
     const val = state.options[key];
     if (val) {
-      const fn = typeof val === 'function' ? val : () => val as VNode;
+      const fn = typeof val === 'function' ? val : () => val;
       // RebornDialog 重构后正文为 default 插槽；content 键仅作为选项名保留
       slots[key === 'content' ? 'default' : key] = fn;
     }
@@ -205,6 +213,8 @@ function openOverlay(id: symbol, props?: Record<string, any>): Promise<any> {
   // 离场途中重新打开：撤销兜底卸载，组件不重建，直接切回打开态
   clearLeaveTimer(state);
   state.confirming.value = false;
+  state.pendingValue = undefined;
+  state.closeValue = undefined;
 
   // 本次传入的 props 只对这一次打开生效
   state.props.value = { ...state.baseProps, ...props };
@@ -227,11 +237,12 @@ function closeOverlay(id: symbol, value?: any): void {
   state.generation++;
   state.confirming.value = false;
 
+  // 未打开时什么都不做：关闭状态下 patch() 预设的 props 要留到下一次打开
+  if (!state.isOpen.value) return;
+
   // 基础 props 还原为初始值：patch() 的修改只保留到本次关闭；
   // 渲染用 props 不动，离场动画期间内容不跳变
   state.baseProps = { ...state.initialProps };
-  if (!state.isOpen.value) return;
-
   state.isOpen.value = false;
   settle(state, value);
   if (state.options.destroyOnClose) state.disposed = true;
@@ -286,22 +297,53 @@ function renderOverlay(state: OverlayState) {
   const userProps = state.props.value;
   const handler = state.options.onConfirm;
   const open = state.isOpen.value;
+  /** 使用方在 props 里传的同名监听先照常调用，再走这里的关闭逻辑，不被覆盖掉 */
+  const callUser = (key: string, ...args: unknown[]) => {
+    const listener = userProps[key];
+    if (typeof listener === 'function') listener(...args);
+  };
+
+  /** 组件自己收起（update:modelValue / update:open 为 false）：结果取 beforeClose 放行时记下的那一份 */
+  const closeFromComponent = () => {
+    if (state.confirming.value) return;
+    const value = state.closeValue;
+    state.closeValue = undefined;
+    closeOverlay(id, value);
+  };
+  const userBeforeClose = userProps.beforeClose;
 
   const mergedProps: Record<string, any> = {
     ...userProps,
+    // 包一层 beforeClose：记下这次关闭请求是不是「取消」，放行时才把它作为结果
+    ...(typeof userBeforeClose === 'function'
+      ? {
+          beforeClose: (done: (...args: any[]) => void) => {
+            const value = state.pendingValue;
+            state.pendingValue = undefined;
+            userBeforeClose((...args: any[]) => {
+              // 抽屉的 done(true) 表示不关闭
+              if (!args[0]) state.closeValue = value;
+              done(...args);
+            });
+          },
+        }
+      : {}),
     // dialog / drawer 均为 modelValue 双向绑定；open 键供以 v-model:open 封装的组件使用
     modelValue: open,
     open,
     // 有异步确认回调时，为确认按钮注入 loading 态
     ...(handler ? { confirmBtn: withLoading(userProps.confirmBtn, state.confirming.value) } : {}),
     'onUpdate:modelValue': (value: boolean) => {
+      callUser('onUpdate:modelValue', value);
       // 确认进行中锁定，避免中途关闭打断异步流程
-      if (!value && !state.confirming.value) closeOverlay(id);
+      if (!value) closeFromComponent();
     },
     'onUpdate:open': (value: boolean) => {
-      if (!value && !state.confirming.value) closeOverlay(id);
+      callUser('onUpdate:open', value);
+      if (!value) closeFromComponent();
     },
-    'onConfirm': async () => {
+    'onConfirm': async (...args: unknown[]) => {
+      callUser('onConfirm', ...args);
       if (state.disposed || !state.isOpen.value) return;
       if (!handler) {
         // 向后兼容：无回调时仅解析 'confirm'，由调用方决定关闭时机
@@ -318,15 +360,32 @@ function renderOverlay(state: OverlayState) {
         state.confirming.value = false;
         closeOverlay(id, 'confirm');
       }
-      catch {
+      catch (error) {
+        // 抛出 = 保持打开；错误照常打印，否则回调里写错的代码只表现为「按钮恢复、弹窗不关」
+        console.error('[useOverlay] onConfirm 抛出错误，浮层保持打开：', error);
         if (generation !== state.generation) return;
         state.confirming.value = false; // 失败 → 保持打开，可重试
       }
     },
-    'onCancel': () => {
-      if (!state.confirming.value) closeOverlay(id, 'cancel');
+    'onCancel': (...args: unknown[]) => {
+      callUser('onCancel', ...args);
+      if (state.confirming.value) return;
+      if (typeof userBeforeClose !== 'function') {
+        closeOverlay(id, 'cancel');
+        return;
+      }
+      // 有 beforeClose 时不直接关：对话框发出 cancel 后紧接着走 beforeClose，由它决定放不放行，
+      // 与关闭按钮、Esc、遮罩一致。组件没有紧接着调用 beforeClose（自己封装的组件）时照旧直接关闭
+      const generation = state.generation;
+      state.pendingValue = 'cancel';
+      queueMicrotask(() => {
+        if (state.pendingValue !== 'cancel' || generation !== state.generation) return;
+        state.pendingValue = undefined;
+        closeOverlay(id, 'cancel');
+      });
     },
     'onClose': (value?: any) => {
+      callUser('onClose', value);
       if (!state.confirming.value) closeOverlay(id, value);
     },
     // 离场过渡结束：移出宿主（使用方自己传的 onClosed 照常调用）
@@ -472,6 +531,8 @@ function createNoopInstance<T extends Component>(): OverlayInstance<T> {
  */
 export function useOverlay() {
   rememberParentContext();
+  /** 调用 useOverlay() 时所在的作用域：create() 写在事件回调里时，浮层归它管 */
+  const ownerScope = getCurrentScope();
 
   /**
    * 创建一个 overlay 实例
@@ -501,8 +562,11 @@ export function useOverlay() {
 
     // 在组件 / effectScope 内创建时，随作用域一起卸载并移出登记表：
     // 创建者卸载后不再残留记录，打开中的浮层也不会比创建它的组件活得更久
-    if (!options?.persistent && getCurrentScope()) {
-      onScopeDispose(() => unmountOverlay(id));
+    // create() 写在点击回调里时当下没有作用域，退回 useOverlay() 所在的那个；
+    // 否则每点一次登记表多一条、永不移除，创建者卸载后浮层还留在页面上
+    const scope = getCurrentScope() ?? ownerScope;
+    if (!options?.persistent && scope?.active) {
+      scope.run(() => onScopeDispose(() => unmountOverlay(id)));
     }
 
     const instance: OverlayInstance<T> = {
